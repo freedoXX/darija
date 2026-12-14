@@ -1,6 +1,6 @@
 // Service Worker: App offline verfügbar machen.
 // Strategie: erst Netz (damit Updates sofort ankommen), sonst Cache.
-const CACHE = 'darija-v3';
+const CACHE = 'darija-v4';
 const SHELL = ['./', 'index.html', 'manifest.json', 'css/style.css', 'js/data.js', 'js/scenes.js', 'js/srs.js', 'js/speech.js', 'js/app.js', 'js/stats.js', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {

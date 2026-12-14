@@ -125,6 +125,7 @@ function viewHome() {
       </div>
       <div class="hero-ring" title="Tagesziel">${goalRing(today, goal)}<div class="ring-label">Tagesziel</div></div>
     </section>
+    ${installBanner()}
 
     <section class="actions">
       <button class="big primary" data-act="daily">
@@ -141,6 +142,14 @@ function viewHome() {
     <section class="scen-grid">${SCENARIOS.filter(s => DIALOGS[s.id]).map(scenarioTile).join('')}</section>`;
 
   $$('[data-act]').forEach(b => b.onclick = () => startSession(b.dataset.act));
+  const ib = $('#installBtn');
+  if (ib) ib.onclick = async () => {
+    installPrompt.prompt();
+    const { outcome } = await installPrompt.userChoice;
+    installPrompt = null;
+    if (outcome === 'accepted') toast('📲 App wird installiert – du findest sie gleich auf dem Startbildschirm.');
+    viewHome();
+  };
   wireScenarioTiles();
   $$('[data-goto]').forEach(b => b.onclick = () => showView(b.dataset.goto));
 }
@@ -734,6 +743,25 @@ function viewSettings() {
 
 // ---------- Teilen aus Instagram / YouTube (Android) ----------
 let pendingShare = null;
+
+// ---------- Installation als App ----------
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  installPrompt = e;
+  if (currentView === 'home') viewHome();
+});
+window.addEventListener('appinstalled', () => { installPrompt = null; if (currentView === 'home') viewHome(); });
+function isInstalled() {
+  return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+}
+function installBanner() {
+  if (isInstalled() || location.hostname === 'localhost' && !installPrompt) return '';
+  if (installPrompt) return `<section class="install-banner"><span>📲 Hol dir Darija Dyali als App aufs Handy – mit Icon, Vollbild und Teilen aus Instagram.</span>
+    <button class="btn primary" id="installBtn">Installieren</button></section>`;
+  if (!/Android|iPhone|iPad/i.test(navigator.userAgent)) return '';
+  return `<section class="install-banner"><span>📲 <b>Als App installieren:</b> Öffne diese Seite direkt in <b>Chrome</b> (nicht aus einer anderen App heraus), tippe oben rechts auf <b>⋮</b> und dann auf <b>„Zum Startbildschirm hinzufügen“</b> → <b>„Installieren“</b>.</span></section>`;
+}
 function shortUrl(u) {
   try { const x = new URL(u); return x.hostname.replace('www.', '') + x.pathname.replace(/\/$/, ''); } catch (e) { return u; }
 }
