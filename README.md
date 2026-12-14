@@ -1,6 +1,10 @@
 # Darija Dyali – Marokkanisch lernen
 
-## Starten
+## Online / Handy
+https://freedoxx.github.io/darija/ – auf dem Handy in Chrome öffnen → Menü ⋮ → „Zum Startbildschirm hinzufügen“ / „App installieren“.
+Danach erscheint „Darija“ im Teilen-Menü von Instagram und YouTube (Android).
+
+## Lokal starten
 Doppelklick auf `start.bat` → öffnet http://localhost:8765 (braucht Python, ist installiert).
 Am besten in **Microsoft Edge** öffnen: Dort gibt es marokkanische Stimmen (ar-MA) und Spracherkennung.
 Die Spracherkennung braucht Internet. Der lokale Server ist nötig, damit der Browser das Mikrofon freigibt.
