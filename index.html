@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Darija Dyali – Marokkanisch lernen</title>
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1f4fd1">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/style.css?v=3">
+</head>
+<body>
+  <header class="topbar">
+    <button id="brand" class="brand"><span class="brand-ar" lang="ar">دارجة</span> Darija Dyali</button>
+    <nav id="nav">
+      <button data-view="home">🏠 <span>Start</span></button>
+      <button data-view="scenes">🎭 <span>Situationen</span></button>
+      <button data-view="words">📖 <span>Wörter</span></button>
+      <button data-view="stats">📊 <span>Statistik</span></button>
+      <button data-view="settings">⚙️ <span>Einstellungen</span></button>
+    </nav>
+    <div class="top-stats">
+      <span title="Tage in Folge">🔥 <b id="topStreak">0</b></span>
+      <span class="top-level" title="Level">Lv <b id="topLevel">1</b><i><i id="topXp"></i></i></span>
+    </div>
+  </header>
+  <main id="main"></main>
+  <div id="toasts"></div>
+
+  <script src="js/data.js?v=3"></script>
+  <script src="js/scenes.js?v=3"></script>
+  <script src="js/srs.js?v=3"></script>
+  <script src="js/speech.js?v=3"></script>
+  <script src="js/app.js?v=3"></script>
+  <script src="js/stats.js?v=3"></script>
+</body>
+</html>
