@@ -45,7 +45,7 @@ document.addEventListener('keydown', e => {
 let currentView = 'home';
 function showView(v, ...args) {
   currentView = v; keyHandler = null;
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  Speech.stop();
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
   const views = { home: viewHome, scenes: viewScenes, words: viewWords, stats: viewStats, settings: viewSettings, session: () => { }, dialog: () => { } };
   (views[v] || viewHome)(...args);
@@ -208,7 +208,7 @@ function startSession(mode, opts = {}) {
 function pickExercise(card) {
   const st = STATE.cards[card.id];
   const hasAr = !!card.ar;
-  const canSay = hasAr && Speech.canSpeak();
+  const canSay = hasAr && Speech.canSay(card.ar);
   const speakOk = hasAr && STATE.settings.speak && !S.noSpeak;
   if (S.mode === 'speak' && speakOk) return 'speak';
   if (S.mode === 'listen' && canSay) return 'listen';
@@ -340,7 +340,7 @@ async function runMic(ctx, out, rateAfter) {
   const { card } = ctx;
   const mic = $('#mic') || $('#tryMic');
   if (mic.classList.contains('rec')) return;
-  speechSynthesis.cancel();
+  Speech.stop();
   mic.classList.add('rec');
   out.innerHTML = `<div class="center listening">Ich höre zu … <span class="dots"><i></i><i></i><i></i></span></div>`;
   const res = await Speech.listen();
@@ -684,10 +684,11 @@ function viewSettings() {
     </section>
     <section class="panel">
       <h3>Stimme & Mikrofon</h3>
-      <label class="row">Stimme <select id="sVoice">${Speech.voices.length ? Speech.voices.map(v => `<option ${Speech.voice() === v ? 'selected' : ''}>${esc(v.name)}</option>`).join('') : '<option>keine arabische Stimme gefunden</option>'}</select></label>
+      <label class="row">Browser-Stimme (nur für eigene Karten) <select id="sVoice">${Speech.voices.length ? Speech.voices.map(v => `<option ${Speech.voice() === v ? 'selected' : ''}>${esc(v.name)}</option>`).join('') : '<option>keine arabische Stimme gefunden</option>'}</select></label>
       <label class="row">Sprechtempo <input type="range" id="sRate" min="0.5" max="1.2" step="0.05" value="${s.rate}"></label>
       <div class="row-btns"><button class="btn" id="testVoice">🔊 Stimme testen</button><button class="btn" id="testMic">🎙️ Mikro testen</button></div>
-      <p class="muted small">Tipp: In <b>Microsoft Edge</b> gibt es marokkanische Stimmen (ar-MA, „Jamal“ / „Mouna“). Chrome nutzt eine allgemeine arabische Stimme.
+      <p class="muted small">Alle Sätze der App haben fertige Aufnahmen mit einer (synthetischen) marokkanischen Stimme – das funktioniert auf jedem Gerät, auch offline.
+      Die Browser-Stimme wird nur für eigene Karten ohne Aufnahme benutzt; auf Android muss dafür eine arabische Stimme installiert sein (Einstellungen → Sprachausgabe).
       Die Aussprache-Prüfung nutzt die Spracherkennung des Browsers (Chrome/Edge, Internet nötig) mit marokkanischem Arabisch (ar-MA).
       Sie ist eine Hilfe, kein Urteil: Darija wird oft in der Schreibweise des Hocharabischen erkannt.</p>
       <div id="micTest"></div>
@@ -715,7 +716,7 @@ function viewSettings() {
     saveState();
   };
   $$('input, select', main()).forEach(i => { if (i.id !== 'imp') i.onchange = upd; });
-  $('#testVoice').onclick = () => Speech.speak('السلام عليكم، لاباس عليك؟');
+  $('#testVoice').onclick = () => Speech.speak('السلام عليكم');
   $('#testMic').onclick = async () => {
     $('#micTest').innerHTML = '<p>Sag zum Beispiel „salam 3alikom“ …</p>';
     const r = await Speech.listen();

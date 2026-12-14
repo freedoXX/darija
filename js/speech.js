@@ -16,16 +16,37 @@ const Speech = {
       || this.voices.find(v => /natural|online/i.test(v.name))
       || this.voices[0];
   },
-  canSpeak() { return 'speechSynthesis' in window && this.voices.length > 0; },
+  cur: null,
+  clean(text) { return (text || '').replace(/…/g, ' ').trim(); },
+  audioFor(text) { return typeof AUDIO_MAP !== 'undefined' ? AUDIO_MAP[this.clean(text)] : null; },
+  canSynth() { return 'speechSynthesis' in window && this.voices.length > 0; },
+  // Gibt es für diesen Text Ton? (fertige Aufnahme oder Browser-Stimme)
+  canSay(text) { return !!text && (!!this.audioFor(text) || this.canSynth()); },
+  canSpeak() { return true; },
+  stop() {
+    if (this.cur) { this.cur.pause(); this.cur = null; }
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+  },
   speak(text, rate) {
-    if (!this.canSpeak()) { toast('Keine arabische Stimme gefunden – siehe Einstellungen.'); return; }
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text.replace(/…/g, ''));
+    this.stop();
+    const r = rate || STATE.settings.rate;
+    const file = this.audioFor(text);
+    if (file) {
+      const a = new Audio(file);
+      a.playbackRate = Math.min(1.5, Math.max(0.5, r / 0.85)); // Dateien sind schon leicht verlangsamt
+      this.cur = a;
+      a.play().catch(e => console.warn('Audio', e));
+      return;
+    }
+    if (!('speechSynthesis' in window)) return;
+    const u = new SpeechSynthesisUtterance(this.clean(text));
     const v = this.voice();
-    u.voice = v; u.lang = v.lang; u.rate = rate || STATE.settings.rate;
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'ar-MA';
+    u.rate = r;
+    if (!v) u.onerror = () => toast('Für eigene Karten ohne Aufnahme fehlt eine arabische Stimme auf diesem Gerät.');
     speechSynthesis.speak(u);
   },
-  auto(text) { if (this.canSpeak() && text) this.speak(text); }, // automatisches Abspielen ohne Hinweis
+  auto(text) { if (this.canSay(text)) this.speak(text); }, // automatisches Abspielen ohne Hinweis
   canRecognize() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
 
   // Nimmt gleichzeitig auf (zum Selbst-Anhören) und erkennt Sprache.

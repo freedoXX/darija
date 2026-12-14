@@ -19,6 +19,10 @@ Die Spracherkennung braucht Internet. Der lokale Server ist nötig, damit der Br
 
 Fortschritt liegt im Browser (localStorage). Sicherung unter Einstellungen → exportieren.
 
+## Ton
+Alle arabischen Texte aus `js/data.js` haben fertige Aufnahmen in `audio/` (Stimme ar-MA-JamalNeural).
+Nach neuen Sätzen: `py tools/make_audio.py` ausführen (braucht `py -m pip install --user edge-tts`), dann committen.
+
 ## Dateien
 - `js/data.js` – alle Sätze und Szenen-Dialoge (hier neue Inhalte ergänzen)
 - `js/srs.js` – Wiederholungsplan, XP, Erfolge
