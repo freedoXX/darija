@@ -25,7 +25,7 @@ function defaultState() {
     inbox: [],        // geteilte Reels/Videos, noch ohne Karte
     achievements: {}, // id -> Zeitpunkt
     dialogs: {},      // Szenario -> {runs, best}
-    settings: { newPerDay: 10, goal: 20, showArabic: true, speak: true, rate: 0.85, voice: '' },
+    settings: { newPerDay: 10, goal: 20, showArabic: true, speak: true, mix: 'mixed', rate: 0.85, voice: '' },
   };
 }
 

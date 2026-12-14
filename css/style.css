@@ -140,6 +140,12 @@ main { max-width: 1040px; margin: 0 auto; padding: 20px 20px 80px; }
 .type-form input.bad { border-color: var(--r1); background: #fdeeee; }
 .hint { font-family: ui-monospace, monospace; margin-top: 6px; color: var(--terra); }
 
+.recall-btns { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 6px; }
+.recall-btns .btn { padding: 12px 20px; font-size: 1.02rem; }
+.kbd.light { color: rgba(255, 255, 255, .8); border-color: rgba(255, 255, 255, .4); margin-left: 4px; }
+.solution { border-top: 2px dashed var(--line); margin-top: 6px; padding-top: 12px; animation: pop .25s ease-out; }
+.solution .center .btn { margin-top: 8px; }
+.btn.rec-on { background: var(--r1); color: #fff; border-color: var(--r1); animation: pulse 1s infinite; }
 .mic-row { margin: 14px 0 6px; }
 .mic { width: 92px; height: 92px; border-radius: 50%; border: 0; background: var(--terra); color: #fff; font-size: 2.3rem; box-shadow: 0 6px 18px rgba(200, 85, 61, .35); position: relative; }
 .mic.rec { animation: pulse 1s infinite; background: var(--r1); }
@@ -218,6 +224,8 @@ main { max-width: 1040px; margin: 0 auto; padding: 20px 20px 80px; }
 .bubble-btns .icon-btn { width: 30px; height: 30px; font-size: .8rem; }
 .sit { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); background: rgba(31, 26, 23, .85); color: #fff; padding: 8px 14px; border-radius: 12px; font-weight: 600; max-width: 80%; text-align: center; }
 .dlg .options { grid-template-columns: 1fr; margin: 8px 0 12px; }
+.say-box { text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); margin-bottom: 12px; }
+.dlg #hintRow { margin-top: 6px; }
 .dlg .center .btn { margin-bottom: 6px; }
 
 /* ---------- Wörter ---------- */

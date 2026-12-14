@@ -2,7 +2,7 @@
 // App-Dateien: erst Netz (damit Updates sofort ankommen), sonst Cache.
 // Audio: Dateinamen ändern sich nie -> direkt aus dem Cache, alle werden bei der Installation vorgeladen.
 importScripts('js/audio-map.js');
-const CACHE = 'darija-v5';
+const CACHE = 'darija-v6';
 const AUDIO_CACHE = 'darija-audio-v1';
 const SHELL = ['./', 'index.html', 'manifest.json', 'css/style.css', 'js/data.js', 'js/scenes.js', 'js/srs.js', 'js/speech.js', 'js/audio-map.js', 'js/app.js', 'js/stats.js', 'icons/icon-192.png'];
 

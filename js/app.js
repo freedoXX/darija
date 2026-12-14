@@ -213,14 +213,16 @@ function pickExercise(card) {
   if (S.mode === 'speak' && speakOk) return 'speak';
   if (S.mode === 'listen' && canSay) return 'listen';
   if (!st || !st.n) return 'intro';
-  let pool = ['mc_de', 'mc_dar'];
+  // Hauptübung: Situation + Deutsch -> selbst überlegen/sagen -> Lösung. Andere Formen nur als Abwechslung.
+  if (STATE.settings.mix === 'recall' || card.custom && !card.ar) return 'recall';
+  let pool = ['recall', 'recall', 'recall', 'mc_dar'];
   if (card.e) pool.push('picture');
   if (canSay) pool.push('listen');
-  if (st.reps >= 1 || st.n >= 2) { pool.push('type'); if (speakOk) pool.push('speak'); }
-  if (st.reps >= 3) { pool.push('type'); if (speakOk) pool.push('speak'); }
+  if (st.reps >= 2) pool.push('type');
   const last = st.recent[st.recent.length - 1];
-  if (last === 1) pool = ['mc_de', 'mc_dar'].concat(card.e ? ['picture'] : []); // nach "Nochmal" erst wiedererkennen
-  const filtered = pool.filter(p => p !== S.lastEx);
+  if (last === 1) pool = ['recall', 'mc_dar']; // nach "Nochmal": wieder erinnern oder wiedererkennen
+  if (S.lastEx !== 'recall' && Math.random() < 0.5) return 'recall';
+  const filtered = pool.filter(p => p !== S.lastEx || p === 'recall');
   return shuffle(filtered.length ? filtered : pool)[0];
 }
 
@@ -234,10 +236,10 @@ function nextEx() {
   $('#reveal').innerHTML = '';
   const t0 = performance.now();
   const ctx = { card, ex, t0, revealed: false };
-  ({ intro: exIntro, mc_de: exMC, mc_dar: exMC, picture: exMC, listen: exMC, type: exType, speak: exSpeak })[ex](ctx);
+  ({ intro: exRecall, recall: exRecall, mc_de: exMC, mc_dar: exMC, picture: exMC, listen: exMC, type: exType, speak: exSpeak })[ex](ctx);
 }
 
-const EX_LABEL = { intro: 'Neu', mc_de: 'Übersetzen', mc_dar: 'Verstehen', picture: 'Bild-Quiz', listen: 'Hören', type: 'Schreiben', speak: 'Aussprache', dialog: 'Szene' };
+const EX_LABEL = { intro: 'Neu', recall: 'Situation', mc_de: 'Übersetzen', mc_dar: 'Verstehen', picture: 'Bild-Quiz', listen: 'Hören', type: 'Schreiben', speak: 'Aussprache', dialog: 'Szene' };
 
 function distractors(card, n = 3, extra = () => true) {
   const all = allCards().filter(c => c.id !== card.id && c.de !== card.de && c.lat !== card.lat && extra(c));
@@ -245,16 +247,78 @@ function distractors(card, n = 3, extra = () => true) {
   return same.slice(0, 2).concat(other, same.slice(2)).slice(0, n);
 }
 
-function exIntro(ctx) {
+// Erst Situation + Deutsch, dann selbst überlegen / laut sagen, erst danach die Lösung mit Ton.
+function exRecall(ctx) {
   const { card } = ctx;
-  $('#ex').innerHTML = `<div class="ex-tag new">✨ Neuer Satz</div>
-    <div class="ex-scene">${sceneSVG((SCENARIOS.find(s => s.id === card.s) || {}).scene, 'small')}</div>
-    ${cardFace(card)}
-    ${card.ar && STATE.settings.speak && !S.noSpeak ? `<div class="center"><button class="btn" id="tryMic">🎙️ Gleich mal nachsprechen</button></div><div id="micRes"></div>` : ''}`;
-  if (card.ar) setTimeout(() => Speech.auto(card.ar), 300);
-  const tm = $('#tryMic');
-  if (tm) tm.onclick = () => runMic(ctx, $('#micRes'), false);
-  showRating(ctx, { title: 'Wie gut kanntest du das schon?', suggest: null });
+  const isNew = ctx.ex === 'intro';
+  const sc = SCENARIOS.find(s => s.id === card.s) || {};
+  const micOk = card.ar && STATE.settings.speak && !S.noSpeak;
+  $('#ex').innerHTML = `<div class="ex-tag ${isNew ? 'new' : ''}">${isNew ? '✨ Neuer Satz' : '🎬 ' + esc(sc.name || 'Situation')}</div>
+    <div class="ex-scene">${sceneSVG(sc.scene, 'small')}</div>
+    <div class="prompt">
+      <div class="q-label">${isNew ? 'Wie könnte man das auf Darija sagen? Rate ruhig!' : 'Wie sagst du das auf Darija?'}</div>
+      <div class="q-emoji">${card.e || ''}</div>
+      <div class="q-main">${esc(card.de)}</div>
+    </div>
+    <div id="sol"></div>
+    <div id="micRes"></div>
+    <div class="recall-btns" id="recallBtns">
+      ${micOk ? `<button class="btn" id="recMic">🎙️ Laut sagen</button>` : ''}
+      <button class="btn primary" id="showSol">Lösung zeigen <span class="kbd light">Leertaste</span></button>
+    </div>`;
+  const reveal = () => {
+    if (ctx.solShown) return;
+    ctx.solShown = true;
+    ctx.ms = performance.now() - ctx.t0;
+    $('#recallBtns').classList.add('hidden');
+    $('#sol').innerHTML = `<div class="solution">${cardFace(card)}
+      ${micOk ? `<div class="center"><button class="btn" id="againMic">🎙️ ${ctx.bestScore != null ? 'Nochmal' : 'Jetzt'} nachsprechen</button></div>` : ''}</div>`;
+    Speech.auto(card.ar);
+    const am = $('#againMic');
+    if (am) am.onclick = () => recallMic(ctx, true);
+    rateRecall(ctx);
+  };
+  ctx.reveal = reveal;
+  $('#showSol').onclick = reveal;
+  const rm = $('#recMic');
+  if (rm) rm.onclick = () => recallMic(ctx, false);
+  keyHandler = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); reveal(); } };
+}
+
+function rateRecall(ctx) {
+  const s = ctx.bestScore;
+  const suggest = s == null ? null : s >= 90 ? 4 : s >= 70 ? 3 : s >= 45 ? 2 : 1;
+  showRating(ctx, {
+    ms: ctx.ms, suggest, sc: s, noFace: true,
+    title: ctx.ex === 'intro' ? 'Wusstest du es schon?' : 'Wie gut wusstest du es?',
+    msg: s != null ? `Deine Aussprache: ${s} %` : '',
+  });
+}
+
+// Mikro in der Situations-Übung: vor der Lösung = Antwortversuch, danach = Nachsprechen.
+async function recallMic(ctx, afterSolution) {
+  const { card } = ctx;
+  const btn = afterSolution ? $('#againMic') : $('#recMic');
+  if (!btn || btn.disabled) return;
+  Speech.stop();
+  btn.disabled = true; const label = btn.textContent; btn.textContent = '🎙️ Ich höre zu …'; btn.classList.add('rec-on');
+  const res = await Speech.listen();
+  btn.disabled = false; btn.textContent = label; btn.classList.remove('rec-on');
+  const out = $('#micRes');
+  let html = '';
+  if (res.alternatives.length) {
+    const p = pronunciationScore(card.ar, res.alternatives);
+    ctx.bestScore = Math.max(ctx.bestScore || 0, p.score);
+    html = `<div class="mic-result"><div class="score-ring" style="--p:${p.score}"><span>${p.score}</span></div>
+      <div><div class="verdict">${p.score >= 90 ? 'Hervorragend! 🌟' : p.score >= 70 ? 'Gut verständlich 👍' : p.score >= 45 ? 'Fast!' : 'Noch nicht ganz'}</div>
+      <div class="muted small">Erkannt: <span dir="rtl" lang="ar" class="ar-inline">${esc(p.text)}</span></div></div></div>`;
+  } else {
+    html = `<div class="mic-result"><div class="verdict small">${res.error === 'not-allowed' ? 'Mikrofon-Zugriff wurde verweigert.' : res.error === 'network' ? 'Spracherkennung braucht Internet.' : 'Nichts verstanden – aber hör dir deine Aufnahme an.'}</div></div>`;
+  }
+  if (res.audio) html += `<div class="center compare"><button class="btn" id="playMe">▶ Meine Aufnahme</button>${audioBtn(card.ar, '🔊 Vorbild')}</div>`;
+  out.innerHTML = html;
+  if (res.audio) $('#playMe').onclick = () => new Audio(res.audio).play();
+  if (!ctx.solShown) ctx.reveal(); else rateRecall(ctx);
 }
 
 function exMC(ctx) {
@@ -378,7 +442,7 @@ function showRating(ctx, info) {
   ctx.info = info;
   const ok = info.ok;
   const verdict = info.msg || (ok === true ? 'Richtig! ✓' : ok === false ? 'Nicht ganz – so ist es richtig:' : '');
-  const showFace = ctx.ex !== 'intro';
+  const showFace = !info.noFace;
   $('#reveal').innerHTML = `<div class="answer ${ok === true ? 'good' : ok === false ? 'bad' : ''}">
     ${verdict ? `<div class="verdict">${verdict}</div>` : ''}
     ${showFace ? cardFace(card) : ''}
@@ -388,7 +452,7 @@ function showRating(ctx, info) {
     ${info.suggest ? `<div class="muted small center">Vorschlag markiert – du entscheidest.</div>` : ''}
   </div>`;
   $$('.rate').forEach(b => b.onclick = () => rate(ctx, +b.dataset.r));
-  if (ctx.ex !== 'speak' && ctx.ex !== 'intro') $('#reveal').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (ctx.ex !== 'speak') $(info.noFace ? '#sol' : '#reveal').scrollIntoView({ behavior: 'smooth', block: 'start' });
   const prev = keyHandler;
   keyHandler = e => {
     if (/^[1-4]$/.test(e.key)) rate(ctx, +e.key);
@@ -403,7 +467,7 @@ function rate(ctx, r) {
   ctx.rated = true;
   const { card, ex } = ctx;
   const ms = ctx.info?.ms || performance.now() - ctx.t0;
-  const sc = ex === 'speak' ? ctx.bestScore : ctx.introScore;
+  const sc = ctx.bestScore;
   const lvlBefore = levelInfo().level;
   recordReview(card.id, r, ex, ms, sc ? { sc } : {});
   const gained = XP_BY_RATING[r] + (r >= 3 ? Math.min(5, S.combo) : 0);
@@ -473,6 +537,7 @@ function renderDialogStep() {
   const npc = step.npc ? npcLine(step) : null;
   const opts = shuffle([reply, ...distractors(reply, 2)]);
   const ctx = { card: reply, ex: 'dialog', t0: performance.now(), revealed: false };
+  const micOk = STATE.settings.speak && Speech.canRecognize() && !!reply.ar;
   main().innerHTML = `<div class="dlg">
     <div class="sess-top">
       <button class="icon-btn" id="quit" title="Beenden">✕</button>
@@ -487,9 +552,13 @@ function renderDialogStep() {
       ${step.sit ? `<div class="sit">🎬 ${esc(step.sit)}</div>` : ''}
       <div class="bubble me hidden" id="meBubble"></div>
     </div>
-    <div class="q-label center">Was sagst du?</div>
-    <div class="options dar">${opts.map((o, i) => `<button class="opt" data-id="${o.id}"><span class="kbd">${i + 1}</span>${darijaHTML(o)}</button>`).join('')}</div>
-    ${STATE.settings.speak && Speech.canRecognize() ? `<div class="center"><button class="btn" id="sayIt">🎙️ Antwort sprechen statt tippen</button></div>` : ''}
+    <div class="say-box"><div class="q-label">Du möchtest sagen:</div><div class="q-main">„${esc(reply.de)}“</div></div>
+    <div class="recall-btns" id="dlgBtns">
+      ${micOk ? `<button class="btn" id="sayIt">🎙️ Laut sagen</button>` : ''}
+      <button class="btn primary" id="showSol">Lösung zeigen <span class="kbd light">Leertaste</span></button>
+    </div>
+    <div class="center" id="hintRow"><button class="link" id="hintOpts">Ich komm nicht drauf – Auswahl zeigen</button></div>
+    <div class="options dar hidden" id="dlgOpts">${opts.map((o, i) => `<button class="opt" data-id="${o.id}"><span class="kbd">${i + 1}</span>${darijaHTML(o)}</button>`).join('')}</div>
     <div id="micRes"></div>
     <div id="reveal"></div>
   </div>`;
@@ -498,38 +567,54 @@ function renderDialogStep() {
   const tr = $('#tr');
   if (tr) tr.onclick = () => { D.showDe = !D.showDe; $('.bubble.npc .de').classList.toggle('hidden', !D.showDe); };
 
-  const choose = (btn, sc) => {
+  // Lösung aufdecken: Sprechblase "Du", Ton, Bewertung
+  const reveal = info => {
     if (ctx.revealed) return;
-    const ok = btn.dataset.id === reply.id;
-    if (ok) D.correct++;
-    $$('.opt').forEach(b => { b.disabled = true; if (b.dataset.id === reply.id) b.classList.add('correct'); });
-    if (!ok) btn.classList.add('wrong');
+    $('#dlgBtns').classList.add('hidden'); $('#hintRow').classList.add('hidden');
     const me = $('#meBubble');
     me.innerHTML = `<div class="who">Du</div>${darijaHTML(reply)}`;
     me.classList.remove('hidden');
     Speech.auto(reply.ar);
-    if (sc) ctx.bestScore = sc;
-    ctx.ex = sc ? 'speak' : 'dialog';
-    showRating(ctx, { ok, ms: performance.now() - ctx.t0, suggest: ok ? (sc && sc < 70 ? 2 : 3) : 1 });
+    showRating(ctx, { ms: performance.now() - ctx.t0, ...info });
+  };
+  $('#showSol').onclick = () => reveal({ suggest: null });
+  $('#hintOpts').onclick = () => { ctx.usedHint = true; $('#dlgOpts').classList.remove('hidden'); $('#hintRow').classList.add('hidden'); };
+  const choose = btn => {
+    if (ctx.revealed) return;
+    const ok = btn.dataset.id === reply.id;
+    $$('.opt').forEach(b => { b.disabled = true; if (b.dataset.id === reply.id) b.classList.add('correct'); });
+    if (!ok) btn.classList.add('wrong');
+    reveal({ ok, suggest: ok ? 2 : 1, msg: ok ? 'Richtig – mit Hilfe der Auswahl.' : 'Nicht ganz – so wäre es richtig:' });
   };
   $$('.opt').forEach(b => b.onclick = () => choose(b));
   const say = $('#sayIt');
   if (say) say.onclick = async () => {
-    say.disabled = true; say.textContent = '🎙️ Ich höre zu …';
+    say.disabled = true; say.textContent = '🎙️ Ich höre zu …'; say.classList.add('rec-on');
     const res = await Speech.listen();
-    say.disabled = false; say.textContent = '🎙️ Nochmal sprechen';
-    if (!res.alternatives.length) { $('#micRes').innerHTML = `<div class="center muted small">Nicht verstanden – nochmal oder tippen.</div>`; return; }
-    const scored = opts.map(o => ({ o, ...pronunciationScore(o.ar, res.alternatives) })).sort((a, b) => b.score - a.score);
-    const best = scored[0];
-    if (best.score < 45) { $('#micRes').innerHTML = `<div class="center muted small">Erkannt: <span dir="rtl" class="ar-inline">${esc(res.alternatives[0])}</span> – passt zu keiner Antwort. Nochmal?</div>`; return; }
-    $('#micRes').innerHTML = `<div class="center muted small">Erkannt (${best.score} %): <span dir="rtl" class="ar-inline">${esc(best.text)}</span></div>`;
-    choose($(`.opt[data-id="${best.o.id}"]`), best.score);
+    say.disabled = false; say.textContent = '🎙️ Laut sagen'; say.classList.remove('rec-on');
+    if (!res.alternatives.length) {
+      $('#micRes').innerHTML = `<div class="center muted small">Nichts verstanden – nochmal sprechen oder „Lösung zeigen“.</div>`;
+      return;
+    }
+    const p = pronunciationScore(reply.ar, res.alternatives);
+    ctx.bestScore = p.score; ctx.ex = 'speak';
+    $('#micRes').innerHTML = `<div class="mic-result"><div class="score-ring" style="--p:${p.score}"><span>${p.score}</span></div>
+      <div class="muted small">Erkannt: <span dir="rtl" lang="ar" class="ar-inline">${esc(p.text)}</span></div></div>
+      ${res.audio ? `<div class="center compare"><button class="btn" id="playMe">▶ Meine Aufnahme</button>${audioBtn(reply.ar, '🔊 Vorbild')}</div>` : ''}`;
+    if (res.audio) $('#playMe').onclick = () => new Audio(res.audio).play();
+    const sg = p.score >= 90 ? 4 : p.score >= 70 ? 3 : p.score >= 45 ? 2 : 1;
+    reveal({ suggest: ctx.usedHint ? Math.min(sg, 2) : sg, msg: `Deine Aussprache: ${p.score} %` });
   };
-  keyHandler = e => { if (!ctx.revealed && /^[1-3]$/.test(e.key)) { const b = $$('.opt')[+e.key - 1]; if (b) choose(b); } };
+  keyHandler = e => {
+    if (ctx.revealed) return;
+    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); reveal({ suggest: null }); }
+    else if (/^[1-3]$/.test(e.key) && !$('#dlgOpts').classList.contains('hidden')) { const b = $$('.opt')[+e.key - 1]; if (b) choose(b); }
+  };
 
   // Bewertung -> nächster Schritt
   ctx.rateOverride = r => {
     if (ctx.rated) return; ctx.rated = true;
+    if (r >= 3) D.correct++;
     recordReview(reply.id, r, ctx.ex, ctx.info.ms, ctx.bestScore ? { sc: ctx.bestScore } : {});
     const gained = XP_BY_RATING[r]; STATE.xp += gained; saveState(); floatXP(`+${gained} XP`);
     checkAchievements().forEach(a => toast(`${a.icon} Erfolg freigeschaltet: <b>${a.name}</b>`, 4000));
@@ -548,7 +633,7 @@ function finishDialog() {
   main().innerHTML = `<div class="finish">
     <div class="finish-emoji">${pct === 100 ? '🎭' : '👏'}</div>
     <h1>${esc(D.d.title)}: ${pct} %</h1>
-    <p class="muted">${D.correct} von ${D.d.steps.length} Antworten passten. Bestwert: ${rec.best} % · gespielt: ${rec.runs}×</p>
+    <p class="muted">${D.correct} von ${D.d.steps.length} Antworten wusstest du gut oder leicht. Bestwert: ${rec.best} % · gespielt: ${rec.runs}×</p>
     <div class="finish-btns">
       <button class="btn primary" id="again">Nochmal spielen</button>
       <button class="btn" id="words">Wörter dieser Szene üben</button>
@@ -681,6 +766,9 @@ function viewSettings() {
       <label class="row">Tagesziel (Aufgaben) <input type="number" id="sGoal" min="5" max="200" value="${s.goal}"></label>
       <label class="row">Arabische Schrift anzeigen <input type="checkbox" id="sAr" ${s.showArabic ? 'checked' : ''}></label>
       <label class="row">Sprech-Übungen (Mikrofon) <input type="checkbox" id="sSpeak" ${s.speak ? 'checked' : ''}></label>
+      <label class="row">Übungsart <select id="sMix">
+        <option value="mixed" ${s.mix !== 'recall' ? 'selected' : ''}>Situation → überlegen → Lösung, mit etwas Abwechslung (Quiz, Hören, Schreiben)</option>
+        <option value="recall" ${s.mix === 'recall' ? 'selected' : ''}>Nur Situation → überlegen → Lösung</option></select></label>
     </section>
     <section class="panel">
       <h3>Stimme & Mikrofon</h3>
@@ -711,7 +799,7 @@ function viewSettings() {
     </section>`;
   const upd = () => {
     s.newPerDay = +$('#sNew').value; s.goal = +$('#sGoal').value; s.showArabic = $('#sAr').checked;
-    s.speak = $('#sSpeak').checked; s.rate = +$('#sRate').value;
+    s.speak = $('#sSpeak').checked; s.rate = +$('#sRate').value; s.mix = $('#sMix').value;
     if (Speech.voices.length) s.voice = $('#sVoice').value;
     saveState();
   };
