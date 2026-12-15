@@ -1,17 +1,17 @@
 // Service Worker: App offline verfügbar machen.
 // App-Dateien: erst Netz (damit Updates sofort ankommen), sonst Cache.
 // Audio: Dateinamen ändern sich nie -> direkt aus dem Cache, alle werden bei der Installation vorgeladen.
-importScripts('js/audio-map.js');
-const CACHE = 'darija-v7';
+importScripts('js/audio-map.js', 'js/real-audio.js');
+const CACHE = 'darija-v8';
 const AUDIO_CACHE = 'darija-audio-v1';
-const SHELL = ['./', 'index.html', 'manifest.json', 'css/style.css', 'js/data.js', 'js/scenes.js', 'js/srs.js', 'js/speech.js', 'js/audio-map.js', 'js/app.js', 'js/stats.js', 'icons/icon-192.png'];
+const SHELL = ['./', 'index.html', 'manifest.json', 'css/style.css', 'js/data.js', 'js/scenes.js', 'js/srs.js', 'js/speech.js', 'js/audio-map.js', 'js/real-audio.js', 'js/app.js', 'js/reels.js', 'js/stats.js', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
     await caches.open(CACHE).then(c => c.addAll(SHELL));
     const ac = await caches.open(AUDIO_CACHE);
     const have = new Set((await ac.keys()).map(r => new URL(r.url).pathname));
-    await Promise.all(Object.values(AUDIO_MAP).filter(f => !have.has(new URL(f, location).pathname)).map(f => ac.add(f).catch(() => { })));
+    await Promise.all(Object.values(AUDIO_MAP).concat(REAL_CREDITS.map(c => c.f)).filter(f => !have.has(new URL(f, location).pathname)).map(f => ac.add(f).catch(() => { })));
     await self.skipWaiting();
   })());
 });

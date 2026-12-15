@@ -18,13 +18,15 @@ const Speech = {
   },
   cur: null,
   clean(text) { return (text || '').replace(/…/g, ' ').trim(); },
-  audioFor(text) { return typeof AUDIO_MAP !== 'undefined' ? AUDIO_MAP[this.clean(text)] : null; },
+  audioFor(text) { const t = this.clean(text); return REAL_AUDIO[t] || AUDIO_MAP[t] || null; }, // echte Sprecher zuerst
+  playFile(file) { this.stop(); this.cur = new Audio(file); this.cur.play().catch(e => console.warn('Audio', e)); },
   canSynth() { return 'speechSynthesis' in window && this.voices.length > 0; },
   // Gibt es für diesen Text Ton? (fertige Aufnahme oder Browser-Stimme)
   canSay(text) { return !!text && (!!this.audioFor(text) || this.canSynth()); },
   canSpeak() { return true; },
   stop() {
     if (this.cur) { this.cur.pause(); this.cur = null; }
+    document.querySelectorAll('video').forEach(v => v.pause());
     if ('speechSynthesis' in window) speechSynthesis.cancel();
   },
   speak(text, rate) {

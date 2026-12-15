@@ -163,7 +163,7 @@ function viewStats() {
   const t7 = Date.now() - 7 * DAY;
   const last7 = log.filter(l => l.t >= t7);
   const acc7 = last7.length ? Math.round(last7.filter(l => l.r >= 3).length / last7.length * 100) : null;
-  const learned = Object.values(STATE.cards).filter(s => s.n).length;
+  const learned = allCards().filter(c => STATE.cards[c.id]?.n).length;
   const mastered = allCards().filter(c => cardStatus(c.id) === 'gemeistert').length;
   const pron = log.filter(l => l.sc);
   const pronAvg = pron.length ? Math.round(pron.slice(-20).reduce((a, l) => a + l.sc, 0) / Math.min(20, pron.length)) : null;

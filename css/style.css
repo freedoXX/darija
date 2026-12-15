@@ -80,7 +80,7 @@ main { max-width: 1040px; margin: 0 auto; padding: 20px 20px 80px; }
 
 .install-banner { display: flex; align-items: center; gap: 12px; background: #fff7e6; border: 1px solid #f3d9a4; border-radius: var(--radius); padding: 12px 16px; margin: -6px 0 18px; line-height: 1.45; }
 .install-banner span { flex: 1; }
-.actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 26px; }
+.actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 26px; }
 .big { text-align: left; border: 1px solid var(--line); background: var(--card); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 4px; transition: transform .12s, box-shadow .12s; }
 .big:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(60, 40, 20, .12); }
 .big b { font-size: 1.05rem; }
@@ -254,10 +254,29 @@ textarea { width: 100%; margin: 6px 0; }
 .badge.neu { background: #eee; color: #555; } .badge.lernend { background: #dcebfc; color: #1757ac; }
 .badge.jung { background: #338ced; color: #fff; } .badge.gemeistert { background: #1757ac; color: #fff; }
 
-.inbox { border-left: 5px solid var(--terra); }
-.inbox-item { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
-.inbox-link { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--terra); font-weight: 600; text-decoration: none; }
-.inbox-item .icon-btn { width: 34px; height: 34px; }
+/* ---------- Reels ---------- */
+.reel-form label:first-child, .reel-title { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color: var(--ink2); }
+.reel-form input[name=url], .reel-title input { font: inherit; font-size: 1rem; padding: 10px; border-radius: 10px; border: 1px solid var(--line); min-width: 0; color: var(--ink); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.chip input { position: absolute; opacity: 0; }
+.chip span { display: inline-block; padding: 8px 12px; border: 1px solid var(--line); border-radius: 20px; cursor: pointer; }
+.chip input:checked + span { background: #e8eefc; border-color: var(--blue); font-weight: 600; }
+.chip input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: 2px; }
+.reel-row { cursor: pointer; }
+.reel-player { margin: 8px 0 14px; }
+a.btn { text-decoration: none; }
+#reelFrame iframe { display: block; border: 0; border-radius: 12px; width: 100%; max-width: 400px; height: 680px; max-height: 78vh; margin: 12px auto 0; }
+#reelFrame iframe.wide { max-width: 100%; height: auto; aspect-ratio: 16 / 9; }
+#reelVid, .seg video { display: block; width: 100%; max-height: 60vh; background: #000; border-radius: 12px; }
+.seg { position: relative; max-width: 420px; margin: 0 auto 14px; overflow: hidden; border-radius: 12px; }
+.seg video { max-height: 46vh; }
+.seg .cover { position: absolute; left: 0; right: 0; height: 40%; background: #1f1a17; }
+.seg .cover.unten { bottom: 0; } .seg .cover.mitte { top: 30%; } .seg .cover.oben { top: 0; }
+.seg .cover.ganz { top: 0; height: 100%; } .seg .cover.aus { display: none; }
+.seg-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+.seg-row > div { flex: 1 1 160px; }
+#reelPreview ul { margin: 6px 0; padding-left: 20px; }
+.real-word { margin-top: 8px; border: 1px solid var(--mint); background: #eef8f6; color: #17695f; border-radius: 16px; padding: 5px 12px; font-size: .9rem; font-weight: 600; }
 
 /* ---------- Einstellungen ---------- */
 .row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); gap: 12px; }
@@ -312,3 +331,7 @@ textarea { width: 100%; margin: 6px 0; }
   .bubble { max-width: 60%; padding: 6px 10px; }
   .w-meta { display: none; }
 }
+
+/* Schmale Bildschirme: lange Auswahlfelder und Tabellen nicht über den Rand */
+.row select { max-width: 55%; min-width: 0; }
+@media (max-width: 720px) { .tbl { display: block; max-width: 100%; overflow-x: auto; } }

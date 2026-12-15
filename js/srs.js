@@ -22,7 +22,7 @@ function defaultState() {
     log: [],          // {t, id, r, ex, ms, sc?}
     xp: 0,
     custom: [],       // eigene Karten
-    inbox: [],        // geteilte Reels/Videos, noch ohne Karte
+    reels: [],        // Reels/Videos: {id, url, title, kind, t}; Lernstand liegt in cards
     achievements: {}, // id -> Zeitpunkt
     dialogs: {},      // Szenario -> {runs, best}
     settings: { newPerDay: 10, goal: 20, showArabic: true, speak: true, mix: 'mixed', rate: 0.85, voice: '' },
@@ -36,7 +36,13 @@ function loadState() {
     const s = JSON.parse(localStorage.getItem(STORE_KEY));
     if (s && s.cards) {
       const d = defaultState();
-      return { ...d, ...s, settings: { ...d.settings, ...(s.settings || {}) } };
+      const st = { ...d, ...s, settings: { ...d.settings, ...(s.settings || {}) } };
+      // früherer "Reel-Eingang" wird zu Reels
+      if (st.inbox) {
+        st.reels = st.reels.concat(st.inbox.filter(i => /^https?:/.test(i.url)).map(i => ({ id: i.id, url: i.url, title: i.title || '', kind: '', t: i.t })));
+        delete st.inbox;
+      }
+      return st;
     }
   } catch (e) { console.warn(e); }
   return defaultState();
@@ -44,7 +50,12 @@ function loadState() {
 function saveState() { localStorage.setItem(STORE_KEY, JSON.stringify(STATE)); }
 
 function allCards() { return BASE_CARDS.concat(STATE.custom.map(c => ({ ...c, s: c.s || 'mine', custom: true }))); }
-function cardById(id) { return allCards().find(c => c.id === id); }
+function reelAsCard(r) { return { id: r.id, reelItem: true, s: 'mine', e: '🎬', lat: reelTitle(r), de: 'Reel', ar: '' }; }
+function cardById(id) {
+  const r = STATE.reels.find(x => x.id === id);
+  return r ? reelAsCard(r) : allCards().find(c => c.id === id);
+}
+function dueReels(now = Date.now()) { return STATE.reels.filter(r => { const st = STATE.cards[r.id]; return st && st.n && st.due <= now && !reelCards(r.id).length; }); } // nur ohne Text, sonst zählen die Sätze
 
 // ---------- Wiederholungsplan ----------
 function newCardState() { return { reps: 0, ease: 2.5, ivl: 0, due: 0, lapses: 0, n: 0, sum: 0, recent: [], last: 0, first: Date.now() }; }
@@ -117,12 +128,15 @@ function buildSession(mode, opts = {}) {
     // überfällige und schwache zuerst, aber mit Zufall gemischt
     due = weightedPick(due, c => weakness(c.id) + (now - STATE.cards[c.id].due) / DAY * 0.3, Math.min(due.length, max));
     const newLeft = Math.max(0, STATE.settings.newPerDay - newIntroducedToday());
-    const fresh = cards.filter(c => !STATE.cards[c.id] || !STATE.cards[c.id].n).slice(0, Math.min(newLeft, Math.max(3, max - due.length)));
+    // eigene neue Karten (z. B. aus Reels) zuerst, sonst kämen sie erst nach allen Grundkarten
+    const unseen = cards.filter(c => !STATE.cards[c.id]?.n);
+    const fresh = unseen.filter(c => c.custom).concat(unseen.filter(c => !c.custom)).slice(0, Math.min(newLeft, Math.max(3, max - due.length)));
     // neue Karten gleichmäßig einstreuen
     const out = [], k = Math.max(1, Math.ceil(due.length / (fresh.length + 1)));
     let di = 0;
     fresh.forEach(c => { out.push(...due.slice(di, di + k)); di += k; out.push(c); });
     out.push(...due.slice(di));
+    out.push(...dueReels(now).slice(0, 2).map(reelAsCard));
     if (!out.length) return weightedPick(cards.filter(c => STATE.cards[c.id]?.n), c => weakness(c.id), Math.min(10, max));
     return out;
   }
@@ -139,6 +153,10 @@ function buildSession(mode, opts = {}) {
     const seen = cards.filter(c => STATE.cards[c.id]?.n);
     const base = seen.length >= 5 ? seen : cards.slice(0, 15);
     return weightedPick(base, c => weakness(c.id), Math.min(base.length, 10));
+  }
+  if (mode === 'reels') {
+    const list = opts.ids ? STATE.reels.filter(r => opts.ids.includes(r.id)) : STATE.reels.filter(reelIsDue).concat(STATE.reels.filter(reelIsNew)).slice(0, 3);
+    return (list.length ? list : weightedPick(STATE.reels, r => weakness(reelQueue(r)[0].id), 2)).flatMap(reelQueue);
   }
   if (mode === 'ids') return opts.ids.map(cardById).filter(Boolean);
   return [];
@@ -182,14 +200,14 @@ const ACHIEVEMENTS = [
   { id: 'st3', icon: '🔥', name: 'Am Ball', desc: '3 Tage in Folge', test: () => bestStreak() >= 3 },
   { id: 'st7', icon: '📅', name: 'Eine Woche', desc: '7 Tage in Folge', test: () => bestStreak() >= 7 },
   { id: 'st30', icon: '🌙', name: 'Ein Monat', desc: '30 Tage in Folge', test: () => bestStreak() >= 30 },
-  { id: 'c25', icon: '📚', name: 'Wortsammler', desc: '25 Karten gelernt', test: () => Object.values(STATE.cards).filter(s => s.n).length >= 25 },
+  { id: 'c25', icon: '📚', name: 'Wortsammler', desc: '25 Karten gelernt', test: () => allCards().filter(c => STATE.cards[c.id]?.n).length >= 25 },
   { id: 'all', icon: '🗺️', name: 'Alles gesehen', desc: 'Alle Grundkarten gelernt', test: () => BASE_CARDS.every(c => STATE.cards[c.id]?.n) },
   { id: 'm20', icon: '🎓', name: 'Gemeistert', desc: '20 Karten gemeistert', test: () => allCards().filter(c => cardStatus(c.id) === 'gemeistert').length >= 20 },
   { id: 'goal', icon: '🎯', name: 'Tagesziel', desc: 'Tagesziel erreicht', test: () => todayCount() >= STATE.settings.goal },
   { id: 'pron', icon: '🎙️', name: 'Gutes Ohr', desc: 'Aussprache mit 90 %+', test: () => STATE.log.some(l => l.sc >= 90) },
   { id: 'dlg', icon: '🎭', name: 'Schauspieler', desc: 'Eine Situation fehlerfrei gespielt', test: () => Object.values(STATE.dialogs).some(d => d.best === 100) },
   { id: 'dlgall', icon: '🇲🇦', name: 'Unterwegs in Marokko', desc: 'Alle Situationen gespielt', test: () => Object.keys(DIALOGS).every(k => STATE.dialogs[k]?.runs) },
-  { id: 'own', icon: '⭐', name: 'Eigene Quelle', desc: 'Eigene Karte (z. B. aus einem Reel) angelegt', test: () => STATE.custom.length >= 1 },
+  { id: 'own', icon: '⭐', name: 'Eigene Quelle', desc: 'Eigenes Reel oder eigene Karte gespeichert', test: () => STATE.custom.length + STATE.reels.length >= 1 },
   { id: 'lvl5', icon: '🧿', name: 'Level 5', desc: 'Level 5 erreicht', test: () => levelInfo().level >= 5 },
 ];
 function checkAchievements() {

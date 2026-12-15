@@ -47,7 +47,7 @@ function showView(v, ...args) {
   currentView = v; keyHandler = null;
   Speech.stop();
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
-  const views = { home: viewHome, scenes: viewScenes, words: viewWords, stats: viewStats, settings: viewSettings, session: () => { }, dialog: () => { } };
+  const views = { home: viewHome, scenes: viewScenes, reels: viewReels, words: viewWords, stats: viewStats, settings: viewSettings, session: () => { }, dialog: () => { } };
   (views[v] || viewHome)(...args);
   updateTopbar();
   window.scrollTo(0, 0);
@@ -62,8 +62,8 @@ function updateTopbar() {
 // ---------- Darstellung einer Karte ----------
 function darijaHTML(card, big = false) {
   return `<div class="darija ${big ? 'big' : ''}">
-    <div class="lat">${esc(card.lat)}</div>
-    ${STATE.settings.showArabic && card.ar ? `<div class="ar" dir="rtl" lang="ar">${esc(card.ar)}</div>` : ''}
+    ${card.lat !== card.ar ? `<div class="lat">${esc(card.lat)}</div>` : ''}
+    ${(STATE.settings.showArabic || card.lat === card.ar) && card.ar ? `<div class="ar" dir="rtl" lang="ar">${esc(card.ar)}</div>` : ''}
   </div>`;
 }
 function audioBtn(text, label = '🔊') {
@@ -76,6 +76,7 @@ function cardFace(card) {
     <div class="face-body">
       <div class="face-row">${darijaHTML(card, true)}${audioBtn(card.ar)}</div>
       <div class="de">${esc(card.de)}</div>
+      ${REAL_WORDS[card.id] ? `<button class="real-word" data-file="${REAL_WORDS[card.id].f}">🗣️ Echter Sprecher: ${esc(REAL_WORDS[card.id].w)}</button>` : ''}
       ${card.note ? `<div class="note">💡 ${esc(card.note)}</div>` : ''}
       ${card.src ? `<a class="src" href="${esc(card.src)}" target="_blank" rel="noopener">▶ Quelle öffnen (Reel / Video)</a>` : ''}
     </div>
@@ -84,6 +85,8 @@ function cardFace(card) {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-say]');
   if (b) { e.preventDefault(); Speech.speak(b.dataset.say); }
+  const w = e.target.closest('[data-file]');
+  if (w) Speech.playFile(w.dataset.file);
 });
 
 // Verständliche Meldung, wenn die Spracherkennung kein Ergebnis liefert (Code hilft bei der Fehlersuche)
@@ -148,7 +151,7 @@ function viewHome() {
   const due = dueCards().length;
   const newLeft = Math.max(0, Math.min(STATE.settings.newPerDay - newIntroducedToday(), allCards().filter(c => !STATE.cards[c.id]?.n).length));
   const li = levelInfo(), today = todayCount(), goal = STATE.settings.goal;
-  const seen = Object.values(STATE.cards).filter(s => s.n).length;
+  const seen = allCards().filter(c => STATE.cards[c.id]?.n).length;
   main().innerHTML = `
     <section class="hero">
       <div class="hero-left">
@@ -170,12 +173,15 @@ function viewHome() {
         <b>🎙️ Aussprache</b><span>Sprich nach – das Mikro prüft mit</span></button>
       <button class="big" data-act="listen">
         <b>👂 Hörverstehen</b><span>Hören und verstehen</span></button>
+      <button class="big" id="homeReels">
+        <b>🎬 Reels</b><span>${STATE.reels.length ? `${STATE.reels.length} gespeichert · ${STATE.reels.filter(reelIsDue).length} fällig` : 'Deine Videos aus Instagram & YouTube'}</span></button>
     </section>
 
     <div class="section-head"><h2>Alltagssituationen</h2><button class="link" data-goto="scenes">alle ansehen →</button></div>
     <section class="scen-grid">${SCENARIOS.filter(s => DIALOGS[s.id]).map(scenarioTile).join('')}</section>`;
 
   $$('[data-act]').forEach(b => b.onclick = () => startSession(b.dataset.act));
+  $('#homeReels').onclick = () => showView('reels');
   const ib = $('#installBtn');
   if (ib) ib.onclick = async () => {
     installPrompt.prompt();
@@ -240,6 +246,7 @@ function startSession(mode, opts = {}) {
 }
 
 function pickExercise(card) {
+  if (card.reelItem) return 'reel';
   const st = STATE.cards[card.id];
   const hasAr = !!card.ar;
   const canSay = hasAr && Speech.canSay(card.ar);
@@ -247,12 +254,13 @@ function pickExercise(card) {
   if (S.mode === 'speak' && speakOk) return 'speak';
   if (S.mode === 'listen' && canSay) return 'listen';
   if (!st || !st.n) return 'intro';
+  if (S.mode === 'reels') return 'recall'; // Reels immer: Übersetzung -> überlegen -> Darija
   // Hauptübung: Situation + Deutsch -> selbst überlegen/sagen -> Lösung. Andere Formen nur als Abwechslung.
   if (STATE.settings.mix === 'recall' || card.custom && !card.ar) return 'recall';
   let pool = ['recall', 'recall', 'recall', 'mc_dar'];
   if (card.e) pool.push('picture');
   if (canSay) pool.push('listen');
-  if (st.reps >= 2) pool.push('type');
+  if (st.reps >= 2 && !hasArabic(card.lat)) pool.push('type');
   const last = st.recent[st.recent.length - 1];
   if (last === 1) pool = ['recall', 'mc_dar']; // nach "Nochmal": wieder erinnern oder wiedererkennen
   if (S.lastEx !== 'recall' && Math.random() < 0.5) return 'recall';
@@ -270,10 +278,10 @@ function nextEx() {
   $('#reveal').innerHTML = '';
   const t0 = performance.now();
   const ctx = { card, ex, t0, revealed: false };
-  ({ intro: exRecall, recall: exRecall, mc_de: exMC, mc_dar: exMC, picture: exMC, listen: exMC, type: exType, speak: exSpeak })[ex](ctx);
+  ({ intro: exRecall, recall: exRecall, mc_de: exMC, mc_dar: exMC, picture: exMC, listen: exMC, type: exType, speak: exSpeak, reel: exReel })[ex](ctx);
 }
 
-const EX_LABEL = { intro: 'Neu', recall: 'Situation', mc_de: 'Übersetzen', mc_dar: 'Verstehen', picture: 'Bild-Quiz', listen: 'Hören', type: 'Schreiben', speak: 'Aussprache', dialog: 'Szene' };
+const EX_LABEL = { intro: 'Neu', recall: 'Situation', mc_de: 'Übersetzen', mc_dar: 'Verstehen', picture: 'Bild-Quiz', listen: 'Hören', type: 'Schreiben', speak: 'Aussprache', dialog: 'Szene', reel: 'Reel' };
 
 function distractors(card, n = 3, extra = () => true) {
   const all = allCards().filter(c => c.id !== card.id && c.de !== card.de && c.lat !== card.lat && extra(c));
@@ -286,9 +294,10 @@ function exRecall(ctx) {
   const { card } = ctx;
   const isNew = ctx.ex === 'intro';
   const sc = SCENARIOS.find(s => s.id === card.s) || {};
+  const reel = card.reel && STATE.reels.find(r => r.id === card.reel);
   const micOk = card.ar && STATE.settings.speak && !S.noSpeak;
-  $('#ex').innerHTML = `<div class="ex-tag ${isNew ? 'new' : ''}">${isNew ? '✨ Neuer Satz' : '🎬 ' + esc(sc.name || 'Situation')}</div>
-    <div class="ex-scene">${sceneSVG(sc.scene, 'small')}</div>
+  $('#ex').innerHTML = `<div class="ex-tag ${isNew ? 'new' : ''}">${isNew ? '✨ Neuer Satz' : '🎬 ' + esc(reel ? reelTitle(reel) : sc.name || 'Situation')}</div>
+    ${segmentHTML(card) || `<div class="ex-scene">${sceneSVG(sc.scene, 'small')}</div>`}
     <div class="prompt">
       <div class="q-label">${isNew ? 'Wie könnte man das auf Darija sagen? Rate ruhig!' : 'Wie sagst du das auf Darija?'}</div>
       <div class="q-emoji">${card.e || ''}</div>
@@ -300,6 +309,7 @@ function exRecall(ctx) {
       ${micOk ? `<button class="btn" id="recMic">🎙️ Laut sagen</button>` : ''}
       <button class="btn primary" id="showSol">Lösung zeigen <span class="kbd light">Leertaste</span></button>
     </div>`;
+  const playOriginal = wireSegment(card);
   const reveal = () => {
     if (ctx.solShown) return;
     ctx.solShown = true;
@@ -307,7 +317,7 @@ function exRecall(ctx) {
     $('#recallBtns').classList.add('hidden');
     $('#sol').innerHTML = `<div class="solution">${cardFace(card)}
       ${micOk ? `<div class="center"><button class="btn" id="againMic">🎙️ ${ctx.bestScore != null ? 'Nochmal' : 'Jetzt'} nachsprechen</button></div>` : ''}</div>`;
-    Speech.auto(card.ar);
+    if (playOriginal) playOriginal(); else Speech.auto(card.ar);
     const am = $('#againMic');
     if (am) am.onclick = () => recallMic(ctx, true);
     rateRecall(ctx);
@@ -679,19 +689,10 @@ function finishDialog() {
 let wordFilter = { q: '', s: 'all' };
 function viewWords() {
   const scen = SCENARIOS.filter(s => s.id !== 'mine' || STATE.custom.length);
-  const inbox = STATE.inbox || [];
   main().innerHTML = `<h1>Wörter & Sätze</h1>
-    ${inbox.length ? `<section class="panel inbox">
-      <div class="section-head"><h3>📥 Reel-Eingang (${inbox.length})</h3><button class="btn" id="inboxCopy">Liste kopieren</button></div>
-      <p class="muted small">Geteilte Reels landen hier. Öffne eins, schau es an und mach daraus eine Karte.</p>
-      ${inbox.map(it => `<div class="inbox-item">
-        <a href="${esc(it.url)}" target="_blank" rel="noopener" class="inbox-link">▶ ${esc(it.title || shortUrl(it.url))}</a>
-        <span class="muted small">${fmtDate(it.t)}</span>
-        <button class="btn" data-mk="${it.id}">Zur Karte</button>
-        <button class="icon-btn" data-rm="${it.id}" title="Entfernen">🗑️</button></div>`).join('')}
-    </section>` : ''}
-    <details class="panel" id="addPanel" ${STATE.custom.length && !pendingShare ? '' : 'open'}>
-      <summary>⭐ Eigene Karte hinzufügen – z. B. aus einem Instagram-Reel oder YouTube-Video</summary>
+    <details class="panel" id="addPanel" >
+      <summary>⭐ Einzelne eigene Karte hinzufügen</summary>
+      <p class="muted small">Für Reels und Videos gibt es den eigenen Bereich 🎬 Reels – dort reicht der Link.</p>
       <form id="addForm" class="add-form">
         <label>Darija (Umschrift)*<input name="lat" required placeholder="z. B. fin ghadi?"></label>
         <label>Deutsch*<input name="de" required placeholder="z. B. Wohin gehst du?"></label>
@@ -738,24 +739,6 @@ function viewWords() {
     return list;
   };
   let current = render();
-  const fillFrom = it => {
-    const f = $('#addForm');
-    f.src.value = it.url || '';
-    f.note.value = it.title || '';
-    f.dataset.inbox = it.id || '';
-    $('#addPanel').open = true;
-    f.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    setTimeout(() => f.lat.focus(), 300);
-  };
-  if (pendingShare) { fillFrom(pendingShare); pendingShare = null; }
-  $$('[data-mk]').forEach(b => b.onclick = () => fillFrom(STATE.inbox.find(i => i.id === b.dataset.mk)));
-  $$('[data-rm]').forEach(b => b.onclick = () => { STATE.inbox = STATE.inbox.filter(i => i.id !== b.dataset.rm); saveState(); viewWords(); });
-  const ic = $('#inboxCopy');
-  if (ic) ic.onclick = async () => {
-    const txt = STATE.inbox.map(i => `${i.url}${i.title ? '  – ' + i.title : ''}`).join('\n');
-    try { await navigator.clipboard.writeText(txt); toast('Liste kopiert – du kannst sie z. B. an Claude schicken.'); }
-    catch (e) { prompt('Zum Kopieren:', txt); }
-  };
   $('#wq').oninput = e => { wordFilter.q = e.target.value; current = render(); };
   $('#ws').onchange = e => { wordFilter.s = e.target.value; current = render(); };
   $('#practiceSel').onclick = () => {
@@ -766,8 +749,6 @@ function viewWords() {
   $('#addForm').onsubmit = e => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target).entries());
-    const fromInbox = e.target.dataset.inbox;
-    if (fromInbox) STATE.inbox = STATE.inbox.filter(i => i.id !== fromInbox);
     addCustom(f); e.target.reset(); toast('⭐ Karte gespeichert'); viewWords();
   };
   $('#bulkBtn').onclick = () => {
@@ -781,8 +762,10 @@ function viewWords() {
   };
 }
 function addCustom(f) {
-  STATE.custom.push({ id: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), s: 'mine', lat: f.lat, de: f.de, ar: f.ar || '', e: f.e || '', src: f.src || '', note: f.note || '' });
+  const id = 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  STATE.custom.push({ id, s: 'mine', lat: f.lat, de: f.de, ar: f.ar || '', e: f.e || '', src: f.src || '', note: f.note || '', reel: f.reel || '' });
   saveState(); checkAchievements();
+  return id;
 }
 
 // ---------- Einstellungen ----------
@@ -804,7 +787,7 @@ function viewSettings() {
       <label class="row">Browser-Stimme (nur für eigene Karten) <select id="sVoice">${Speech.voices.length ? Speech.voices.map(v => `<option ${Speech.voice() === v ? 'selected' : ''}>${esc(v.name)}</option>`).join('') : '<option>keine arabische Stimme gefunden</option>'}</select></label>
       <label class="row">Sprechtempo <input type="range" id="sRate" min="0.5" max="1.2" step="0.05" value="${s.rate}"></label>
       <div class="row-btns"><button class="btn" id="testVoice">🔊 Stimme testen</button><button class="btn" id="testMic">🎙️ Mikro testen</button></div>
-      <p class="muted small">Alle Sätze der App haben fertige Aufnahmen mit einer (synthetischen) marokkanischen Stimme – das funktioniert auf jedem Gerät, auch offline.
+      <p class="muted small">Einige Wörter sprechen echte Marokkaner, die übrigen Sätze eine Computerstimme (sie trifft Laute wie 3 nicht immer) – das funktioniert auf jedem Gerät, auch offline.
       Die Browser-Stimme wird nur für eigene Karten ohne Aufnahme benutzt; auf Android muss dafür eine arabische Stimme installiert sein (Einstellungen → Sprachausgabe).
       Die Aussprache-Prüfung nutzt die Spracherkennung des Browsers (Chrome/Edge, Internet nötig) mit marokkanischem Arabisch (ar-MA).
       Sie ist eine Hilfe, kein Urteil: Darija wird oft in der Schreibweise des Hocharabischen erkannt.</p>
@@ -824,7 +807,9 @@ function viewSettings() {
       „Schwächen trainieren“ wählt Karten umso öfter, je schlechter du sie zuletzt bewertet hast.</p>
       <p><b>Umschrift:</b> 3 = ع (gepresster Kehllaut) · 7 = ح (gehauchtes h) · 9 = ق (tiefes k) · kh = ch wie in „Bach“ · gh = Zäpfchen-r · ch = sch.</p>
       <p><b>Tastatur:</b> 1–4 wählt Antworten bzw. Bewertungen, Leertaste spielt den Satz nochmal ab.</p>
-      <p><b>Reels & YouTube:</b> Lege unter „Wörter“ eigene Karten an – mit Link zum Reel. Beim Wiederholen kannst du das Original mit einem Klick öffnen und so die echte Aussprache hören.</p>
+      <p><b>Reels & YouTube:</b> Teile ein Video an „Darija“ oder füge den Link unter 🎬 Reels ein. Mehr ist nicht nötig. Wenn du den Text aus dem Video ergänzt, werden daraus zusätzlich Lernkarten.</p>
+      <details><summary>Nachweise der Sprecheraufnahmen</summary><p class="small">Wikimedia Commons / Lingua Libre. Umgewandelt in MP3 von Commons, sonst unverändert.</p>
+      <ul class="small">${REAL_CREDITS.map(c => `<li><a href="${esc(c.src)}" target="_blank" rel="noopener">${esc(c.w)}</a> – ${esc(c.by)}, <a href="${c.lic === 'CC0' ? 'https://creativecommons.org/publicdomain/zero/1.0/' : 'https://creativecommons.org/licenses/by-sa/4.0/'}" target="_blank" rel="noopener">${esc(c.lic)}</a></li>`).join('')}</ul></details>
     </section>`;
   const upd = () => {
     s.newPerDay = +$('#sNew').value; s.goal = +$('#sGoal').value; s.showArabic = $('#sAr').checked;
@@ -855,13 +840,12 @@ function viewSettings() {
   };
   $('#reset').onclick = () => {
     if (!confirm('Wirklich den gesamten Fortschritt löschen? Das kann nicht rückgängig gemacht werden.')) return;
+    indexedDB.deleteDatabase('darija-videos'); VideoStore.urls = {}; // auch eigene Videodateien
     STATE = defaultState(); saveState(); showView('home');
   };
 }
 
 // ---------- Teilen aus Instagram / YouTube (Android) ----------
-let pendingShare = null;
-
 // ---------- Installation als App ----------
 let installPrompt = null;
 window.addEventListener('beforeinstallprompt', e => {
@@ -888,18 +872,13 @@ function handleShare() {
   const raw = [p.get('url'), p.get('text'), p.get('title')].filter(Boolean).join(' ');
   if (!raw) return false;
   history.replaceState(null, '', location.pathname);
-  const m = raw.match(/https?:\/\/\S+/);
-  const url = m ? m[0] : '';
+  const url = cleanReelUrl(raw);
   const title = raw.replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 100);
-  if (!url && !title) return false;
-  STATE.inbox = STATE.inbox || [];
-  if (url && STATE.inbox.some(i => i.url === url)) { toast('Dieses Reel ist schon im Eingang.'); }
-  else {
-    STATE.inbox.unshift({ id: 'i' + Date.now().toString(36), url, title, t: Date.now() });
-    saveState();
-    toast('📥 Im Reel-Eingang gespeichert');
-  }
-  showView('words');
+  if (!url) { toast('In dem geteilten Inhalt war kein Link.'); return false; }
+  const { reel, isNew } = addReel(url, title);
+  showView('reels');
+  viewReel(reel.id);
+  toast(isNew ? '🎬 Reel gespeichert – fertig.' : 'Dieses Reel hast du schon.');
   return true;
 }
 

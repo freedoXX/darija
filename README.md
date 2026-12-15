@@ -15,7 +15,9 @@ Die Spracherkennung braucht Internet. Der lokale Server ist nötig, damit der Br
 - Übungen: Neu kennenlernen, Übersetzen, Verstehen, Bild-Quiz, Hören, Schreiben, Aussprache
 - Nach jeder Aufgabe: Selbstbewertung Nochmal / Schwer / Gut / Leicht → bestimmt, wann die Karte wiederkommt
 - Statistik: Serie, Level, Kalender, Bewertungen pro Tag, Vorschau, Aussprache-Verlauf, schwierigste Sätze, Erfolge
-- Eigene Karten mit Link zum Reel/Video (Seite „Wörter“), auch als Liste importierbar
+- Bereich „Reels“: Link genügt; Sätze aus dem Video optional, Werbung abschneidbar (YouTube oder eigene Videodatei)
+- Einzelne eigene Karten auf der Seite „Wörter“, auch als Liste importierbar
+- Einige Wörter von echten Sprechern (Wikimedia Commons / Lingua Libre, CC0 und CC BY-SA 4.0, Nachweise unter Einstellungen)
 
 Fortschritt liegt im Browser (localStorage). Sicherung unter Einstellungen → exportieren.
 
