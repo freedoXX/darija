@@ -86,6 +86,40 @@ document.addEventListener('click', e => {
   if (b) { e.preventDefault(); Speech.speak(b.dataset.say); }
 });
 
+// Verständliche Meldung, wenn die Spracherkennung kein Ergebnis liefert (Code hilft bei der Fehlersuche)
+function micError(err) {
+  return ({
+    'not-allowed': 'Mikrofon-Zugriff wurde verweigert.',
+    'service-not-allowed': 'Die Spracherkennung ist auf diesem Gerät gesperrt.',
+    'network': 'Die Spracherkennung braucht Internet.',
+    'no-sr': 'Dieser Browser hat keine Spracherkennung – vergleiche selbst mit deiner Aufnahme.',
+    'audio-capture': 'Das Mikrofon ist gerade von etwas anderem belegt.',
+    'no-speech': 'Ich habe nichts gehört. Sprich direkt nach dem Antippen.',
+  })[err] || `Kein Ergebnis von der Spracherkennung (Code: ${esc(err || 'unbekannt')}).`;
+}
+// Eigene Aufnahme neben dem Vorbild abspielen; ohne Aufnahme (Android) kann man sie hier extra machen.
+function compareRow(audio, ar) {
+  return `<div class="center compare">${audio ? `<button class="btn" data-play="${esc(audio)}">▶ Meine Aufnahme</button>` : '<button class="btn" data-selfrec>⏺ Mich aufnehmen</button>'}${audioBtn(ar, '🔊 Vorbild')}</div>`;
+}
+let selfRec = null;
+document.addEventListener('click', async e => {
+  const p = e.target.closest('[data-play]');
+  if (p) { Speech.stop(); Speech.cur = new Audio(p.dataset.play); Speech.cur.play(); return; }
+  const b = e.target.closest('[data-selfrec]');
+  if (!b || b.disabled) return;
+  if (selfRec) { selfRec(); return; }
+  Speech.stop(); b.disabled = true;
+  const rec = await Speech.startRecorder();
+  b.disabled = false;
+  if (!rec) { toast('Aufnahme nicht möglich – ist das Mikrofon erlaubt?'); return; }
+  b.textContent = '⏹ Stopp'; b.classList.add('rec-on');
+  await new Promise(res => { selfRec = res; setTimeout(res, 6000); });
+  selfRec = null;
+  const url = await rec.stop();
+  b.classList.remove('rec-on'); b.removeAttribute('data-selfrec');
+  b.dataset.play = url; b.textContent = '▶ Meine Aufnahme';
+});
+
 function scenarioMastery(sid) {
   const list = allCards().filter(c => c.s === sid);
   if (!list.length) return 0;
@@ -313,12 +347,12 @@ async function recallMic(ctx, afterSolution) {
       <div><div class="verdict">${p.score >= 90 ? 'Hervorragend! 🌟' : p.score >= 70 ? 'Gut verständlich 👍' : p.score >= 45 ? 'Fast!' : 'Noch nicht ganz'}</div>
       <div class="muted small">Erkannt: <span dir="rtl" lang="ar" class="ar-inline">${esc(p.text)}</span></div></div></div>`;
   } else {
-    html = `<div class="mic-result"><div class="verdict small">${res.error === 'not-allowed' ? 'Mikrofon-Zugriff wurde verweigert.' : res.error === 'network' ? 'Spracherkennung braucht Internet.' : 'Nichts verstanden – aber hör dir deine Aufnahme an.'}</div></div>`;
+    html = `<div class="mic-result"><div class="verdict small">${micError(res.error)}</div></div>`;
   }
-  if (res.audio) html += `<div class="center compare"><button class="btn" id="playMe">▶ Meine Aufnahme</button>${audioBtn(card.ar, '🔊 Vorbild')}</div>`;
+  if (res.alternatives.length || ctx.solShown) html += compareRow(res.audio, card.ar);
   out.innerHTML = html;
-  if (res.audio) $('#playMe').onclick = () => new Audio(res.audio).play();
-  if (!ctx.solShown) ctx.reveal(); else rateRecall(ctx);
+  // Ohne Ergebnis die Lösung nicht verraten: nochmal versuchen oder selbst aufdecken
+  if (ctx.solShown) rateRecall(ctx); else if (res.alternatives.length) ctx.reveal();
 }
 
 function exMC(ctx) {
@@ -422,16 +456,12 @@ async function runMic(ctx, out, rateAfter) {
       <div class="muted small">Erkannt: <span dir="rtl" lang="ar" class="ar-inline">${esc(p.text)}</span></div>
       <div class="muted small">Ziel: <span dir="rtl" lang="ar" class="ar-inline">${esc(card.ar)}</span></div></div></div>`;
   } else {
-    const why = res.error === 'not-allowed' ? 'Mikrofon-Zugriff wurde verweigert.' :
-      res.error === 'no-sr' ? 'Keine Spracherkennung im Browser – hör dir deine Aufnahme an und vergleiche selbst.' :
-        res.error === 'network' ? 'Spracherkennung braucht eine Internetverbindung.' :
-          'Ich habe nichts verstanden. Sprich etwas lauter oder näher am Mikro.';
+    const why = micError(res.error);
     html = `<div class="mic-result"><div class="verdict small">${why}</div></div>`;
   }
-  if (res.audio) html += `<div class="center compare"><button class="btn" id="playMe">▶ Meine Aufnahme</button>${audioBtn(card.ar, '🔊 Vorbild')}</div>`;
+  html += compareRow(res.audio, card.ar);
   html += `<div class="center muted small">Tippe nochmal aufs Mikro für einen weiteren Versuch.</div>`;
   out.innerHTML = html;
-  if (res.audio) $('#playMe', out).onclick = () => new Audio(res.audio).play();
   if (rateAfter) showRating(ctx, { suggest, sc: ctx.bestScore || null, msg: sc != null ? `Bester Versuch: ${ctx.bestScore} %` : 'Bewerte selbst, wie gut es geklappt hat.', keepEx: true });
   else if (sc != null) ctx.introScore = ctx.bestScore;
 }
@@ -593,15 +623,14 @@ function renderDialogStep() {
     const res = await Speech.listen();
     say.disabled = false; say.textContent = '🎙️ Laut sagen'; say.classList.remove('rec-on');
     if (!res.alternatives.length) {
-      $('#micRes').innerHTML = `<div class="center muted small">Nichts verstanden – nochmal sprechen oder „Lösung zeigen“.</div>`;
+      $('#micRes').innerHTML = `<div class="center muted small">${micError(res.error)} Nochmal sprechen oder „Lösung zeigen“.</div>`;
       return;
     }
     const p = pronunciationScore(reply.ar, res.alternatives);
     ctx.bestScore = p.score; ctx.ex = 'speak';
     $('#micRes').innerHTML = `<div class="mic-result"><div class="score-ring" style="--p:${p.score}"><span>${p.score}</span></div>
       <div class="muted small">Erkannt: <span dir="rtl" lang="ar" class="ar-inline">${esc(p.text)}</span></div></div>
-      ${res.audio ? `<div class="center compare"><button class="btn" id="playMe">▶ Meine Aufnahme</button>${audioBtn(reply.ar, '🔊 Vorbild')}</div>` : ''}`;
-    if (res.audio) $('#playMe').onclick = () => new Audio(res.audio).play();
+      ${compareRow(res.audio, reply.ar)}`;
     const sg = p.score >= 90 ? 4 : p.score >= 70 ? 3 : p.score >= 45 ? 2 : 1;
     reveal({ suggest: ctx.usedHint ? Math.min(sg, 2) : sg, msg: `Deine Aussprache: ${p.score} %` });
   };
@@ -808,7 +837,7 @@ function viewSettings() {
   $('#testMic').onclick = async () => {
     $('#micTest').innerHTML = '<p>Sag zum Beispiel „salam 3alikom“ …</p>';
     const r = await Speech.listen();
-    $('#micTest').innerHTML = `<p>${r.alternatives.length ? 'Erkannt: <span dir="rtl" class="ar-inline">' + esc(r.alternatives[0]) + '</span>' : 'Nichts erkannt (' + esc(r.error || 'Stille') + ')'}</p>${r.audio ? '<audio controls src="' + r.audio + '"></audio>' : ''}`;
+    $('#micTest').innerHTML = `<p>${r.alternatives.length ? 'Erkannt: <span dir="rtl" class="ar-inline">' + esc(r.alternatives[0]) + '</span>' : micError(r.error)}</p>${r.audio ? '<audio controls src="' + r.audio + '"></audio>' : ''}`;
   };
   $('#exp').onclick = () => {
     const a = document.createElement('a');

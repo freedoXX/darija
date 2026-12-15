@@ -52,36 +52,60 @@ const Speech = {
   // Nimmt gleichzeitig auf (zum Selbst-Anhören) und erkennt Sprache.
   async listen({ onState } = {}) {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let stream = null, rec = null, chunks = [];
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      rec = new MediaRecorder(stream);
-      rec.ondataavailable = e => chunks.push(e.data);
-      rec.start();
-    } catch (e) { console.warn('Keine Aufnahme möglich', e); }
-
-    const audioDone = () => new Promise(res => {
-      if (!rec) return res(null);
-      rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); res(URL.createObjectURL(new Blob(chunks, { type: rec.mimeType }))); };
-      if (rec.state !== 'inactive') rec.stop(); else res(null);
-    });
-
+    // Android gibt das Mikrofon nur an eine Stelle: Läuft eine Aufnahme, hört die Erkennung nichts.
+    // Dort also nur erkennen; die eigene Aufnahme geht über einen eigenen Knopf (Speech.record).
+    const recorder = !SR || !this.isAndroid() ? await this.startRecorder() : null;
+    const audioDone = () => (recorder ? recorder.stop() : Promise.resolve(null));
+    onState && onState('recording');
     if (!SR) {
-      onState && onState('recording');
       await new Promise(r => setTimeout(r, 3500));
       return { alternatives: [], audio: await audioDone(), error: 'no-sr' };
     }
+    let res = await this.recognize(SR, 'ar-MA');
+    if (res.error === 'language-not-supported') res = await this.recognize(SR, 'ar-SA');
+    return { ...res, audio: await audioDone() };
+  },
+  isAndroid() { return /Android/i.test(navigator.userAgent); },
+
+  recognize(SR, lang) {
     return new Promise(resolve => {
       const r = new SR();
-      r.lang = 'ar-MA'; r.maxAlternatives = 5; r.interimResults = false; r.continuous = false;
-      let alts = [], err = null;
-      r.onresult = e => { alts = Array.from(e.results[0]).map(a => a.transcript); };
+      r.lang = lang; r.maxAlternatives = 5; r.interimResults = true; r.continuous = false;
+      let alts = [], err = null, done = false, timers = [];
+      const finish = () => {
+        if (done) return;
+        done = true; timers.forEach(clearTimeout);
+        resolve({ alternatives: alts, error: alts.length ? null : err || 'no-speech' });
+      };
+      r.onresult = e => {
+        const a = Array.from(e.results[e.results.length - 1]).map(x => x.transcript).filter(t => t && t.trim());
+        if (a.length) alts = a; // letztes nicht-leeres Ergebnis behalten
+      };
       r.onerror = e => { err = e.error; };
-      r.onend = async () => resolve({ alternatives: alts, audio: await audioDone(), error: err });
-      onState && onState('recording');
-      try { r.start(); } catch (e) { err = 'start'; audioDone().then(a => resolve({ alternatives: [], audio: a, error: err })); }
-      setTimeout(() => { try { r.stop(); } catch (e) { } }, 7000);
+      r.onend = finish;
+      timers = [
+        setTimeout(() => { try { r.stop(); } catch (e) { } }, 8000),
+        setTimeout(() => { err = err || 'timeout'; try { r.abort(); } catch (e) { } finish(); }, 12000),
+      ];
+      try { r.start(); } catch (e) { err = 'start'; finish(); }
     });
+  },
+
+  // Reine Aufnahme ohne Erkennung. Liefert { stop() -> URL } oder null.
+  async startRecorder() {
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream), chunks = [];
+      rec.ondataavailable = e => chunks.push(e.data);
+      const ended = new Promise(res => { rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); res(URL.createObjectURL(new Blob(chunks, { type: rec.mimeType }))); }; });
+      rec.start();
+      return { stop() { if (rec.state !== 'inactive') rec.stop(); return ended; } };
+    } catch (e) {
+      console.warn('Keine Aufnahme möglich', e);
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      return null;
+    }
   },
 };
 
@@ -121,7 +145,7 @@ function similarity(a, b) {
 }
 function pronunciationScore(target, alternatives) {
   const t = normArabic(target).replace(/ /g, '');
-  let best = { score: 0, text: '' };
+  let best = { score: 0, text: alternatives[0] || '' };
   alternatives.forEach(alt => {
     const s = similarity(t, normArabic(alt).replace(/ /g, ''));
     if (s > best.score) best = { score: s, text: alt };
