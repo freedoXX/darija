@@ -37,7 +37,7 @@ function reelEmbed(url) {
 }
 
 function addReel(url, title = '', kind = '') {
-  const known = STATE.reels.find(r => r.url === url);
+  const known = url && STATE.reels.find(r => r.url === url);
   if (known) return { reel: known, isNew: false };
   const reel = { id: 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), url, title, kind, t: Date.now() };
   STATE.reels.unshift(reel); saveState(); checkAchievements();
@@ -59,13 +59,18 @@ function parseReelText(text) {
   }).filter(p => p.lat && p.de);
 }
 function saveReelLines(reel, pairs) {
-  const old = reelCards(reel.id), keep = new Set();
-  pairs.forEach(p => {
-    const same = STATE.custom.find(c => c.reel === reel.id && c.lat === p.lat && !keep.has(c.id));
-    if (same) { same.de = p.de; same.ar = p.ar; keep.add(same.id); } // Lernstand behalten
+  const keep = new Set(), raw = reelCardsRaw(reel.id), left = [];
+  pairs.forEach(p => { // gleiche Zeilen behalten Lernstand und Szene
+    const same = raw.find(c => c.lat === p.lat && !keep.has(c.id));
+    if (same) { same.de = p.de; same.ar = p.ar; keep.add(same.id); } else left.push(p);
+  });
+  raw.filter(c => c.lat && !keep.has(c.id) && c.v).forEach(c => { c.lat = c.de = c.ar = ''; }); // Text gelöscht: Szene bleibt
+  left.forEach(p => {
+    const free = raw.filter(c => !c.lat && c.v).sort((a, b) => a.v[0] - b.v[0])[0];
+    if (free) { Object.assign(free, p); keep.add(free.id); }
     else keep.add(addCustom({ ...p, src: reel.url, reel: reel.id }));
   });
-  removeCards(old.filter(c => !keep.has(c.id)).map(c => c.id));
+  removeCards(raw.filter(c => c.lat && !keep.has(c.id)).map(c => c.id));
 }
 function removeCards(ids) {
   STATE.custom = STATE.custom.filter(c => !ids.includes(c.id));
@@ -73,8 +78,9 @@ function removeCards(ids) {
   saveState();
 }
 
-// Ein Reel mit Sätzen wird Satz für Satz geübt, eins ohne Text als Ganzes
-function reelQueue(r) { const c = reelCards(r.id); return c.length ? c : [reelAsCard(r)]; }
+const sceneNames = c => ({ scene: true, lat: `Szene ab ${fmtTime(c.v ? c.v[0] : 0)}`, de: reelTitle(STATE.reels.find(r => r.id === c.reel) || { t: Date.now() }) });
+// Ein Reel mit Szenen oder Sätzen wird Stück für Stück geübt (in der Reihenfolge des Videos), sonst als Ganzes
+function reelQueue(r) { const c = reelCards(r.id).sort((a, b) => (a.v ? a.v[0] : 1e9) - (b.v ? b.v[0] : 1e9)); return c.length ? c : [reelAsCard(r)]; }
 const reelIsNew = r => reelQueue(r).every(c => !STATE.cards[c.id]?.n);
 const reelIsDue = r => reelQueue(r).some(c => { const st = STATE.cards[c.id]; return st?.n && st.due <= Date.now(); });
 
@@ -116,40 +122,70 @@ function limitVideo(v, range) {
     last = v.currentTime;
   });
 }
-// Abschnitt eines Satzes im Video: [Anfang, Ende] oder null
+// Beim Antippen ist der Ton meist schon losgegangen: Der Ton startet etwas vor dem gewählten Bild.
+const LEAD = 0.6;
+// Abschnitt im Video: Standbild p, Ton von a bis b
 function cardSegment(card) {
   const r = card.reel && STATE.reels.find(x => x.id === card.reel);
-  if (!r || !r.video || !card.v || card.v[0] == null) return null;
-  const a = card.v[0];
-  const next = reelCards(r.id).map(c => c.v && c.v[0]).filter(t => t != null && t > a).sort((x, y) => x - y)[0];
-  let b = card.v[1] > a ? card.v[1] : next || a + 5;
-  if (r.to > a) b = Math.min(b, r.to);
-  return { reel: r, a, b };
+  if (!r || !r.video || !card.v) return null;
+  const p = card.v[0];
+  const next = reelCardsRaw(r.id).map(c => c.v && c.v[0]).filter(t => t != null && t > p).sort((x, y) => x - y)[0];
+  let b = next ? Math.max(p + 0.2, next - LEAD) : Infinity;
+  if (r.to > p) b = Math.min(b, r.to);
+  return { reel: r, p, a: Math.max(0, p - LEAD), b };
 }
-const COVERS = { unten: 'unten', mitte: 'in der Mitte', oben: 'oben', ganz: 'ganzes Bild', aus: 'nicht verdecken' };
+const coverOf = r => (r.cv ? r.cv : { x: 0, y: 60, w: 100, h: 40 }); // in Prozent des Bildes
+function placeCover(el, c) { el.style.cssText = `left:${c.x}%;top:${c.y}%;width:${c.w}%;height:${c.h}%`; }
+// Rahmen bekommt genau die Form des Videos, damit die Abdeckung überall an derselben Stelle sitzt
+function fitBox(box, v, maxVh) {
+  const k = v.videoWidth / v.videoHeight || 9 / 16;
+  box.style.aspectRatio = String(k); box.style.width = `min(100%, ${(maxVh * k).toFixed(1)}vh)`;
+}
 function segmentHTML(card) {
   const g = cardSegment(card);
-  return g ? `<div class="seg"><video id="segVid" playsinline preload="auto"></video><div class="cover ${esc(g.reel.cover || 'unten')}" id="segCover"></div></div>` : '';
+  return g ? `<div class="seg"><video id="segVid" playsinline preload="auto"></video><div class="cover" id="segCover"></div></div>
+    <div class="center"><button class="btn hidden" id="segAgain">🔊 Nochmal hören</button></div>` : '';
 }
 // Standbild zeigen; liefert Funktion, die aufdeckt und den Originalton abspielt
 function wireSegment(card) {
   const g = cardSegment(card), v = $('#segVid');
   if (!g || !v) return null;
-  limitVideo(v, () => [g.a, g.b]);
+  placeCover($('#segCover'), coverOf(g.reel));
+  const still = () => { v.currentTime = g.p; };
+  v.addEventListener('timeupdate', () => { if (!v.paused && v.currentTime >= g.b) { v.pause(); still(); } });
+  v.onended = still;
   VideoStore.url(g.reel.id).catch(() => '').then(u => {
     if (u) v.src = u; else $('.seg').innerHTML = '<p class="muted small center">Das Video liegt nicht auf diesem Gerät.</p>';
   });
-  v.onloadedmetadata = () => { v.currentTime = g.a; };
+  v.onloadedmetadata = () => { fitBox($('.seg'), v, 42); still(); };
   const play = () => { Speech.stop(); v.currentTime = g.a; return v.play(); };
   return () => {
-    $('#segCover').classList.add('hidden');
-    v.onclick = () => play().catch(() => { });
+    $('#segCover')?.classList.add('hidden');
+    $('#ex .q-label').classList.add('hidden'); // Platz, damit Bild und Bewertung zusammen sichtbar sind
     if (!v.isConnected) { Speech.auto(card.ar); return; }
+    $('#segAgain').onclick = v.onclick = () => play().catch(() => { });
     play().catch(() => Speech.auto(card.ar));
   };
 }
 
 // ---------- Übersicht ----------
+const recordHelp = `<details class="sub"><summary>Wie wird aus einem Reel eine Videodatei?</summary><ol class="small">
+  <li>Am Samsung zweimal von oben nach unten wischen und „Bildschirmaufnahme“ antippen. Fehlt das Symbol, über den Stift oder das Plus hinzufügen.</li>
+  <li>Bei Ton „Mediensounds“ wählen, sonst bleibt die Aufnahme stumm.</li>
+  <li>Aufnahme starten, das Reel in Instagram einmal ganz abspielen, Aufnahme stoppen.</li>
+  <li>Hier das Video auswählen. Es liegt in der Galerie.</li></ol></details>`;
+async function storeVideo(r, file) {
+  try {
+    await VideoStore.put(r.id, file);
+    if (navigator.storage?.persist) navigator.storage.persist();
+    r.video = true; delete r.from; delete r.to; delete r.cv;
+    const raw = reelCardsRaw(r.id);
+    raw.filter(c => c.lat).forEach(c => delete c.v);
+    removeCards(raw.filter(c => !c.lat).map(c => c.id)); // Szenen des alten Videos passen nicht mehr
+    viewReelScenes(r.id);
+    return true;
+  } catch (err) { console.warn(err); toast('Das Video konnte nicht gespeichert werden. Ist noch genug Speicher frei?'); return false; }
+}
 function viewReels() {
   const list = STATE.reels, due = list.filter(reelIsDue).length, fresh = list.filter(reelIsNew).length;
   main().innerHTML = `<h1>Reels & Videos</h1>
@@ -157,13 +193,15 @@ function viewReels() {
       <label>Link aus Instagram oder YouTube<input name="url" inputmode="url" required placeholder="https://www.instagram.com/reel/…"></label>
       <div class="chips">${Object.entries(REEL_KINDS).map(([k, v], i) => `<label class="chip"><input type="radio" name="kind" value="${k}" ${i ? '' : 'checked'}><span>${v.icon} ${v.name}</span></label>`).join('')}</div>
       <button class="btn primary">Speichern</button>
-      <p class="muted small">Mehr brauchst du nicht. Sätze aus dem Video kannst du später ergänzen.</p>
     </form>
+    <section class="panel"><h3>📱 Video vom Handy</h3>
+      <p class="muted small">Damit übst du Szene für Szene: Bild mit Übersetzung → überlegen → drücken → Darija. Ein Link allein lässt sich nur abspielen.</p>
+      <label class="btn primary">Video auswählen<input type="file" id="newVid" accept="video/*" hidden></label>${recordHelp}</section>
     ${list.length ? `<div class="section-head"><p class="muted">${list.length} gespeichert · ${due} fällig · ${fresh} neu</p><div class="row-btns"><button class="btn primary" id="reelsGo">▶ Reels üben</button><button class="btn" id="reelsCopy">Links kopieren</button></div></div>` : ''}
     <div class="word-list">${list.map(r => {
       const n = reelCards(r.id).length;
       return `<div class="word reel-row" data-open="${r.id}" role="button" tabindex="0"><div class="w-emoji">${reelKind(r).icon}</div>
-        <div class="w-main"><b>${esc(reelTitle(r))}</b><div class="muted small">${n ? n + (n === 1 ? ' Satz' : ' Sätze') : 'noch ohne Text'} ${r.video ? ' · 📱 Video' : ''} · ${reelIsDue(r) ? '<b>fällig</b>' : reelIsNew(r) ? 'neu' : 'gelernt'}</div></div><span class="muted">›</span></div>`;
+        <div class="w-main"><b>${esc(reelTitle(r))}</b><div class="muted small">${n ? n + (n === 1 ? ' Szene' : ' Szenen') : r.video ? 'Szenen fehlen noch' : 'nur zum Ansehen'} · ${reelIsDue(r) ? '<b>fällig</b>' : reelIsNew(r) ? 'neu' : 'gelernt'}</div></div><span class="muted">›</span></div>`;
     }).join('') || '<p class="muted">Noch keine Reels. Tippe in Instagram auf Teilen → „Darija“, oder füge oben einen Link ein.</p>'}</div>`;
   $('#reelForm').onsubmit = e => {
     e.preventDefault();
@@ -173,6 +211,11 @@ function viewReels() {
     toast(isNew ? '🎬 Reel gespeichert' : 'Dieses Reel hast du schon.');
     viewReel(reel.id);
   };
+  $('#newVid').onchange = async e => {
+    const file = e.target.files[0]; if (!file) return;
+    const { reel } = addReel('', '', new FormData($('#reelForm')).get('kind'));
+    if (!await storeVideo(reel, file)) { STATE.reels = STATE.reels.filter(x => x !== reel); saveState(); }
+  };
   $$('[data-open]').forEach(b => {
     b.onclick = () => viewReel(b.dataset.open);
     b.onkeydown = e => { if (e.key === 'Enter') viewReel(b.dataset.open); };
@@ -180,13 +223,14 @@ function viewReels() {
   if (!list.length) return;
   $('#reelsGo').onclick = () => startSession('reels');
   $('#reelsCopy').onclick = async () => {
-    const txt = list.map(r => r.url + (r.title ? ' – ' + r.title : '')).join('\n');
+    const txt = list.filter(r => r.url).map(r => r.url + (r.title ? ' – ' + r.title : '')).join('\n');
     try { await navigator.clipboard.writeText(txt); toast('Links kopiert'); } catch (e) { prompt('Zum Kopieren:', txt); }
   };
 }
 
 function reelPlayerHTML(r) {
   if (r.video) return '<div class="reel-player" id="reelFrame"><video id="reelVid" controls playsinline preload="metadata"></video></div>';
+  if (!r.url) return '<p class="muted">Die Videodatei fehlt. Wähle sie unten neu aus.</p>';
   const can = reelEmbed(r.url);
   return `<div class="reel-player"><div class="recall-btns">
     ${can ? '<button class="btn" id="reelHere">▶ Hier ansehen</button>' : ''}
@@ -199,7 +243,7 @@ function wireReelPlayer(r) {
     v.onloadedmetadata = () => { if (r.from) v.currentTime = r.from; };
     VideoStore.url(r.id).catch(() => '').then(u => {
       if (u) v.src = u;
-      else $('#reelFrame').innerHTML = `<p class="muted">Das Video liegt nicht auf diesem Gerät. <a href="${esc(r.url)}" target="_blank" rel="noopener">Original öffnen</a></p>`;
+      else $('#reelFrame').innerHTML = `<p class="muted">Das Video liegt nicht auf diesem Gerät. ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">Original öffnen</a>` : ''}</p>`;
     });
   }
   const b = $('#reelHere');
@@ -219,19 +263,18 @@ function viewReel(id) {
       <label class="reel-title">Titel<input id="reelTitle" value="${esc(r.title)}" placeholder="${esc(reelTitle(r))}"></label>
       <div class="chips">${Object.entries(REEL_KINDS).map(([k, v]) => `<label class="chip"><input type="radio" name="kind" value="${k}" ${reelKind(r) === v ? 'checked' : ''}><span>${v.icon} ${v.name}</span></label>`).join('')}</div>
       ${reelPlayerHTML(r)}
-      <div class="recall-btns"><button class="btn primary" id="reelTrain">▶ Reel üben</button>
-</div>
-      ${cards.length ? '<p class="muted small center">Übersetzung sehen → überlegen → drücken → Darija</p>' : '<p class="muted small center">Mit Text (unten) übst du Satz für Satz: Übersetzung sehen → überlegen → drücken → Darija.</p>'}
+      <div class="recall-btns"><button class="btn ${r.video && !cards.length ? '' : 'primary'}" id="reelTrain">▶ ${cards.length ? 'Üben' : 'Nur ansehen'}</button>
+        ${r.video ? `<button class="btn ${cards.length ? '' : 'primary'}" id="reelScenes">✋ Szenen ${cards.length ? 'ändern' : 'festlegen'}</button>` : ''}</div>
+      <p class="muted small center">${cards.length ? 'Übersetzung → überlegen → drücken → Darija → nächste Szene' : r.video ? 'Leg einmal fest, wo jede Szene beginnt. Danach übst du sie einzeln.' : 'Über den Link kannst du das Reel nur ansehen. Um Szene für Szene zu üben, wähle unten das Video als Datei.'}</p>
     </section>
     ${trimHTML(r)}
     <section class="panel">
       <h3>Text aus dem Video (freiwillig)</h3>
-      <p class="muted small">Pro Zeile: <code>Darija ; Übersetzung</code>. Oder abwechselnd eine Zeile Darija, darunter die Übersetzung. Deutsch, Englisch und Französisch gehen alle. Arabische Schrift kannst du dahinter ergänzen.</p>
-      <textarea id="reelText" rows="8" placeholder="fin ghadi? ; Where are you going?&#10;ghadi l-souk ; I'm going to the market">${esc(cards.map(c => [c.lat, c.de, c.ar !== c.lat && c.ar].filter(Boolean).join(' ; ')).join('\n'))}</textarea>
+      <p class="muted small">Pro Zeile: <code>Darija ; Übersetzung</code>. Oder abwechselnd eine Zeile Darija, darunter die Übersetzung. Deutsch, Englisch und Französisch gehen alle. Arabische Schrift kannst du dahinter ergänzen. Hast du Szenen festgelegt, gehört die erste Zeile zur ersten Szene und so weiter.</p>
+      <textarea id="reelText" rows="8" placeholder="fin ghadi? ; Where are you going?&#10;ghadi l-souk ; I'm going to the market">${esc(cards.filter(c => !c.scene).map(c => [c.lat, c.de, c.ar !== c.lat && c.ar].filter(Boolean).join(' ; ')).join('\n'))}</textarea>
       <div id="reelPreview" class="muted small"></div>
       <button class="btn primary" id="reelSave">Text speichern</button>
     </section>
-    ${segmentsHTML(r, cards)}
     <button class="btn danger" id="reelDel">Reel löschen</button>`;
   window.scrollTo(0, 0);
   wireReelPlayer(r);
@@ -239,7 +282,8 @@ function viewReel(id) {
   $('#reelTitle').onchange = e => { r.title = e.target.value.trim(); saveState(); };
   $$('[name=kind]').forEach(i => i.onchange = () => { r.kind = i.value; saveState(); });
   $('#reelTrain').onclick = () => startSession('reels', { ids: [id] });
-  wireTrim(r); wireSegments(r, cards);
+  wireTrim(r);
+  const sb = $('#reelScenes'); if (sb) sb.onclick = () => viewReelScenes(id);
   const preview = () => {
     const p = parseReelText($('#reelText').value);
     $('#reelPreview').innerHTML = p.length ? `Erkannt: <b>${p.length}</b><ul>${p.map(x => `<li><b>${esc(x.lat)}</b> → ${esc(x.de)}</li>`).join('')}</ul>` : $('#reelText').value.trim() ? 'Noch kein Paar aus Darija und Übersetzung erkannt.' : '';
@@ -247,7 +291,7 @@ function viewReel(id) {
   };
   $('#reelText').oninput = preview;
   $('#reelSave').onclick = () => {
-    const p = preview(), gone = cards.length - p.length;
+    const p = preview(), gone = cards.filter(c => !c.scene && !c.v).length - p.length;
     if (!p.length && $('#reelText').value.trim()) { toast('Ich erkenne noch keine Paare aus Darija und Übersetzung.'); return; }
     if (gone > 0 && !confirm(`${gone} Karte(n) aus diesem Reel werden samt Lernstand entfernt. Fortfahren?`)) return;
     saveReelLines(r, p); toast(`${p.length} Sätze gespeichert – sie kommen jetzt auch in der täglichen Lektion.`); viewReel(id);
@@ -272,7 +316,7 @@ function trimHTML(r) {
     ${can ? '' : '<p class="muted small">Über den Link spielt Instagram das Video selbst ab, dort kann die App nichts abschneiden. Mit einer Videodatei vom Handy geht es, zum Beispiel einer Bildschirmaufnahme.</p>'}
     <div class="row-btns"><label class="btn">📱 ${r.video ? 'Anderes Video wählen' : 'Videodatei vom Handy wählen'}<input type="file" id="vidFile" accept="video/*" hidden></label>
       ${r.video ? '<button class="btn" id="vidDel">Videodatei entfernen</button>' : ''}</div>
-    <p class="muted small">Die Datei bleibt nur auf diesem Gerät. Sie ist nicht in der Sicherung enthalten.</p></section>`;
+    <p class="muted small">Die Datei bleibt nur auf diesem Gerät. Sie ist nicht in der Sicherung enthalten.</p>${r.video ? '' : recordHelp}</section>`;
 }
 function wireTrim(r) {
   const v = $('#reelVid'), on = (id, f) => { const b = $(id); if (b) b.onclick = f; };
@@ -287,42 +331,96 @@ function wireTrim(r) {
     r.from = a || 0; r.to = b || 0; done('✂️ Zugeschnitten');
   });
   on('#vidDel', async () => {
-    if (!confirm('Videodatei aus der App entfernen? Text und Lernstand bleiben.')) return;
+    if (!confirm('Videodatei aus der App entfernen? Sätze mit Text bleiben, Szenen ohne Text werden gelöscht.')) return;
     await VideoStore.del(r.id).catch(e => console.warn(e));
-    r.video = false; delete r.from; delete r.to; reelCardsRaw(r.id).forEach(c => delete c.v); done('Videodatei entfernt');
+    r.video = false; delete r.from; delete r.to; 
+    const raw = reelCardsRaw(r.id); raw.forEach(c => delete c.v);
+    removeCards(raw.filter(c => !c.lat).map(c => c.id)); done('Videodatei entfernt');
   });
   $('#vidFile').onchange = async e => {
     const file = e.target.files[0]; if (!file) return;
-    try {
-      await VideoStore.put(r.id, file);
-      if (navigator.storage?.persist) navigator.storage.persist();
-      r.video = true; delete r.from; delete r.to; reelCardsRaw(r.id).forEach(c => delete c.v); done('📱 Video gespeichert');
-    } catch (err) { console.warn(err); toast('Das Video konnte nicht gespeichert werden. Ist noch genug Speicher frei?'); }
+    if (r.video && !confirm('Das alte Video wird ersetzt, die Szenen müssen neu festgelegt werden. Fortfahren?')) return;
+    await storeVideo(r, file);
   };
 }
 
-// ---------- Originalton: Sätzen eine Stelle im Video geben ----------
+// ---------- Szenen festlegen: einmal antippen, wo jede Szene beginnt ----------
 const reelCardsRaw = id => STATE.custom.filter(c => c.reel === id); // Originale, nicht Kopien wie reelCards
-function segmentsHTML(r, cards) {
-  if (!r.video || !cards.length) return '';
-  return `<section class="panel"><h3>🔊 Originalton pro Satz (freiwillig)</h3>
-    <p class="muted small">Spiel das Video oben ab und drück beim passenden Satz „Beginnt jetzt“. Er endet, wo der nächste beginnt. Beim Üben siehst du dann das Standbild und hörst zur Lösung das Original.</p>
-    <label class="row">Eingeblendeten Text im Bild verdecken <select id="segCoverSel">${Object.entries(COVERS).map(([k, n]) => `<option value="${k}" ${(r.cover || 'unten') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-    ${cards.map(c => `<div class="seg-row"><div><b>${esc(c.lat)}</b><div class="muted small" data-segt="${c.id}">${segmentText(c)}</div></div>
-      <button class="btn" data-sega="${c.id}">Beginnt jetzt</button><button class="btn" data-segb="${c.id}">Endet jetzt</button></div>`).join('')}</section>`;
-}
-const segmentText = c => (c.v && c.v[0] != null ? `ab ${fmtTime(c.v[0])}${c.v[1] ? ' bis ' + fmtTime(c.v[1]) : ''}` : 'noch keine Stelle');
-function wireSegments(r) {
-  const sel = $('#segCoverSel'); if (!sel) return;
-  sel.onchange = () => { r.cover = sel.value; saveState(); };
-  const set = (id, k) => {
-    const c = STATE.custom.find(x => x.id === id), t = $('#reelVid').currentTime;
-    if (k === 1 && !(c.v && c.v[0] != null && t > c.v[0])) return toast('Setz zuerst den Beginn.');
-    c.v = k ? [c.v[0], t] : [t, null];
-    saveState(); $(`[data-segt="${id}"]`).textContent = segmentText(c);
+function viewReelScenes(id) {
+  const r = STATE.reels.find(x => x.id === id);
+  main().innerHTML = `<button class="link" id="edBack">← Zurück zum Reel</button>
+    <section class="panel"><h2>Szenen festlegen</h2>
+      <p class="small"><b>1.</b> Schieb das dunkle Feld über das <b>Darija</b> im Bild. Die Übersetzung soll sichtbar bleiben. An der Ecke ↘ änderst du die Größe.<br>
+      <b>2.</b> Spiel das Video ab. Tippe bei jeder neuen Szene oder Vokabel auf „Szene beginnt“, sobald ihr Text zu sehen ist.</p>
+      <div class="seg" id="edBox"><video id="edVid" playsinline preload="auto"></video><div class="cover edit" id="edCover"><span>Darija verdecken</span><i id="edGrip">↘</i></div></div>
+      <button class="btn primary ed-mark" id="edMark">✋ Szene beginnt</button>
+      <input type="range" id="edSeek" min="0" max="1" step="0.05" value="0" aria-label="Stelle im Video">
+      <div class="recall-btns"><button class="btn" id="edRew">⏪ 3 s</button><button class="btn" id="edPlay">▶ Abspielen</button><button class="btn" id="edSlow">Langsam: aus</button></div>
+      <div class="recall-btns"><button class="btn" id="edCut">✂️ Ab hier Werbung</button></div>
+      <div id="edList"></div>
+      <div class="recall-btns"><button class="btn primary" id="edDone">Fertig – jetzt üben</button></div></section>`;
+  window.scrollTo(0, 0);
+  const v = $('#edVid'), seek = $('#edSeek'), cover = $('#edCover'), box = $('#edBox');
+  let c = { ...coverOf(r) };
+  placeCover(cover, c);
+  VideoStore.url(id).catch(() => '').then(u => { if (u) v.src = u; else box.innerHTML = '<p class="muted">Das Video liegt nicht auf diesem Gerät.</p>'; });
+  v.onloadedmetadata = () => { fitBox(box, v, 50); if (isFinite(v.duration)) seek.max = v.duration; v.currentTime = r.from || 0.01; };
+  v.ondurationchange = () => { if (isFinite(v.duration)) seek.max = v.duration; };
+  v.ontimeupdate = () => { seek.value = v.currentTime; if (r.to && !v.paused && v.currentTime >= r.to) v.pause(); };
+  v.onplay = v.onpause = () => { $('#edPlay') && ($('#edPlay').textContent = v.paused ? '▶ Abspielen' : '⏸ Pause'); };
+  seek.oninput = () => { v.pause(); v.currentTime = +seek.value; };
+  $('#edPlay').onclick = () => {
+    if (!v.paused) return v.pause();
+    if (v.ended || (r.to && v.currentTime >= r.to)) v.currentTime = r.from || 0;
+    v.play().catch(() => { });
   };
-  $$('[data-sega]').forEach(b => b.onclick = () => set(b.dataset.sega, 0));
-  $$('[data-segb]').forEach(b => b.onclick = () => set(b.dataset.segb, 1));
+  $('#edRew').onclick = () => { v.currentTime = Math.max(0, v.currentTime - 3); };
+  $('#edSlow').onclick = e => { v.playbackRate = v.playbackRate === 1 ? 0.6 : 1; e.target.textContent = 'Langsam: ' + (v.playbackRate === 1 ? 'aus' : 'an'); };
+
+  // Abdeckung verschieben und in der Größe ändern
+  cover.onpointerdown = e => {
+    e.preventDefault(); cover.setPointerCapture(e.pointerId);
+    const size = e.target.id === 'edGrip', b = box.getBoundingClientRect(), s = { ...c }, x0 = e.clientX, y0 = e.clientY;
+    const lim = (n, lo, hi) => Math.round(Math.min(hi, Math.max(lo, n)) * 10) / 10;
+    cover.onpointermove = m => {
+      const dx = (m.clientX - x0) / b.width * 100, dy = (m.clientY - y0) / b.height * 100;
+      if (size) { c.w = lim(s.w + dx, 12, 100 - s.x); c.h = lim(s.h + dy, 5, 100 - s.y); }
+      else { c.x = lim(s.x + dx, 0, 100 - s.w); c.y = lim(s.y + dy, 0, 100 - s.h); }
+      placeCover(cover, c);
+    };
+    cover.onpointerup = cover.onpointercancel = () => { cover.onpointermove = null; r.cv = { ...c }; saveState(); };
+  };
+
+  const list = () => {
+    const sc = reelCardsRaw(id).filter(x => x.v).sort((a, b) => a.v[0] - b.v[0]);
+    const open = reelCardsRaw(id).filter(x => !x.v);
+    $('#edMark').textContent = open.length ? `✋ Beginnt: ${open[0].lat}` : `✋ Szene ${sc.length + 1} beginnt`;
+    $('#edList').innerHTML = sc.map((x, i) => `<div class="seg-row"><button class="link" data-go="${x.id}">${i + 1}. ab ${x.v[0].toFixed(1).replace('.', ',')} s${x.lat ? ' – ' + esc(x.lat) : ''}</button>
+      <button class="btn" data-mv="${x.id}" data-d="-0.3" title="Früher">− früher</button><button class="btn" data-mv="${x.id}" data-d="0.3" title="Später">später +</button><button class="icon-btn" data-rmv="${x.id}" title="Szene entfernen">🗑️</button></div>`).join('')
+      + (r.to ? `<p class="muted small">Werbung abgeschnitten ab ${fmtTime(r.to)}. <button class="link" id="edUncut">Aufheben</button></p>` : '');
+    const by = k => STATE.custom.find(x => x.id === k);
+    $$('[data-go]').forEach(b => b.onclick = () => { v.pause(); v.currentTime = by(b.dataset.go).v[0]; box.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+    $$('[data-mv]').forEach(b => b.onclick = () => { const x = by(b.dataset.mv); x.v = [Math.max(0, x.v[0] + +b.dataset.d)]; saveState(); v.pause(); v.currentTime = x.v[0]; list(); });
+    $$('[data-rmv]').forEach(b => b.onclick = () => { const x = by(b.dataset.rmv); if (x.lat) { delete x.v; saveState(); } else removeCards([x.id]); list(); });
+    const un = $('#edUncut'); if (un) un.onclick = () => { delete r.to; saveState(); list(); };
+  };
+  $('#edMark').onclick = () => {
+    const t = v.currentTime, raw = reelCardsRaw(id);
+    if (raw.some(x => x.v && Math.abs(x.v[0] - t) < 0.4)) return toast('Hier beginnt schon eine Szene.');
+    const open = raw.find(x => !x.v);
+    if (open) open.v = [t];
+    else { const n = addCustom({ lat: '', de: '', src: r.url, reel: id }); STATE.custom.find(x => x.id === n).v = [t]; }
+    saveState(); list();
+  };
+  $('#edCut').onclick = () => {
+    if (v.currentTime <= (r.from || 0) + 0.5) return toast('Spiel das Video erst bis zur Werbung.');
+    v.pause(); r.to = v.currentTime;
+    const ad = reelCardsRaw(id).filter(x => x.v && x.v[0] >= r.to);
+    ad.filter(x => x.lat).forEach(x => delete x.v); removeCards(ad.filter(x => !x.lat).map(x => x.id)); list();
+  };
+  $('#edBack').onclick = () => viewReel(id);
+  $('#edDone').onclick = () => { if (!reelCardsRaw(id).some(x => x.v)) return toast('Leg zuerst mindestens eine Szene fest.'); startSession('reels', { ids: [id] }); };
+  list();
 }
 
 // ---------- Übung für Reels ohne Text: ansehen und bewerten ----------

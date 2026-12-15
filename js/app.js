@@ -247,6 +247,7 @@ function startSession(mode, opts = {}) {
 
 function pickExercise(card) {
   if (card.reelItem) return 'reel';
+  if (card.scene) return 'recall';
   const st = STATE.cards[card.id];
   const hasAr = !!card.ar;
   const canSay = hasAr && Speech.canSay(card.ar);
@@ -284,7 +285,7 @@ function nextEx() {
 const EX_LABEL = { intro: 'Neu', recall: 'Situation', mc_de: 'Übersetzen', mc_dar: 'Verstehen', picture: 'Bild-Quiz', listen: 'Hören', type: 'Schreiben', speak: 'Aussprache', dialog: 'Szene', reel: 'Reel' };
 
 function distractors(card, n = 3, extra = () => true) {
-  const all = allCards().filter(c => c.id !== card.id && c.de !== card.de && c.lat !== card.lat && extra(c));
+  const all = allCards().filter(c => !c.scene && c.id !== card.id && c.de !== card.de && c.lat !== card.lat && extra(c));
   const same = shuffle(all.filter(c => c.s === card.s)), other = shuffle(all.filter(c => c.s !== card.s));
   return same.slice(0, 2).concat(other, same.slice(2)).slice(0, n);
 }
@@ -299,15 +300,15 @@ function exRecall(ctx) {
   $('#ex').innerHTML = `<div class="ex-tag ${isNew ? 'new' : ''}">${isNew ? '✨ Neuer Satz' : '🎬 ' + esc(reel ? reelTitle(reel) : sc.name || 'Situation')}</div>
     ${segmentHTML(card) || `<div class="ex-scene">${sceneSVG(sc.scene, 'small')}</div>`}
     <div class="prompt">
-      <div class="q-label">${isNew ? 'Wie könnte man das auf Darija sagen? Rate ruhig!' : 'Wie sagst du das auf Darija?'}</div>
-      <div class="q-emoji">${card.e || ''}</div>
-      <div class="q-main">${esc(card.de)}</div>
+      <div class="q-label">${card.scene ? 'Lies die Übersetzung im Bild. Wie sagst du das auf Darija?' : isNew ? 'Wie könnte man das auf Darija sagen? Rate ruhig!' : 'Wie sagst du das auf Darija?'}</div>
+      ${card.scene ? '' : `<div class="q-emoji">${card.e || ''}</div>
+      <div class="q-main">${esc(card.de)}</div>`}
     </div>
     <div id="sol"></div>
     <div id="micRes"></div>
     <div class="recall-btns" id="recallBtns">
       ${micOk ? `<button class="btn" id="recMic">🎙️ Laut sagen</button>` : ''}
-      <button class="btn primary" id="showSol">Lösung zeigen <span class="kbd light">Leertaste</span></button>
+      <button class="btn primary" id="showSol">${card.reel ? 'Darija zeigen' : 'Lösung zeigen'} <span class="kbd light">Leertaste</span></button>
     </div>`;
   const playOriginal = wireSegment(card);
   const reveal = () => {
@@ -315,7 +316,8 @@ function exRecall(ctx) {
     ctx.solShown = true;
     ctx.ms = performance.now() - ctx.t0;
     $('#recallBtns').classList.add('hidden');
-    $('#sol').innerHTML = `<div class="solution">${cardFace(card)}
+    if (playOriginal) $('#segAgain').classList.remove('hidden');
+    $('#sol').innerHTML = card.scene ? '' : `<div class="solution">${cardFace(card)}
       ${micOk ? `<div class="center"><button class="btn" id="againMic">🎙️ ${ctx.bestScore != null ? 'Nochmal' : 'Jetzt'} nachsprechen</button></div>` : ''}</div>`;
     if (playOriginal) playOriginal(); else Speech.auto(card.ar);
     const am = $('#againMic');
@@ -492,11 +494,12 @@ function showRating(ctx, info) {
     ${info.suggest ? `<div class="muted small center">Vorschlag markiert – du entscheidest.</div>` : ''}
   </div>`;
   $$('.rate').forEach(b => b.onclick = () => rate(ctx, +b.dataset.r));
-  if (ctx.ex !== 'speak') $(info.noFace ? '#sol' : '#reveal').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if ($('#segVid')) $('.rate-row').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); // Bild sichtbar lassen
+  else if (ctx.ex !== 'speak') $(info.noFace ? '#sol' : '#reveal').scrollIntoView({ behavior: 'smooth', block: 'start' });
   const prev = keyHandler;
   keyHandler = e => {
     if (/^[1-4]$/.test(e.key)) rate(ctx, +e.key);
-    else if (e.key === ' ') { e.preventDefault(); if (card.ar) Speech.speak(card.ar); }
+    else if (e.key === ' ') { e.preventDefault(); if ($('#segAgain')) $('#segAgain').click(); else if (card.ar) Speech.speak(card.ar); }
     else if (prev && ctx.ex === 'speak') prev(e);
   };
 }
@@ -717,7 +720,7 @@ function viewWords() {
     <div id="wordList" class="word-list"></div>`;
   const render = () => {
     const q = wordFilter.q.toLowerCase();
-    let list = allCards().filter(c => (wordFilter.s === 'all' || c.s === wordFilter.s || (wordFilter.s === 'weak' && STATE.cards[c.id]?.n && weakness(c.id) > 2)))
+    let list = allCards().filter(c => !c.scene && (wordFilter.s === 'all' || c.s === wordFilter.s || (wordFilter.s === 'weak' && STATE.cards[c.id]?.n && weakness(c.id) > 2)))
       .filter(c => !q || (c.de + ' ' + c.lat + ' ' + (c.ar || '')).toLowerCase().includes(q));
     if (wordFilter.s === 'weak') list.sort((a, b) => weakness(b.id) - weakness(a.id));
     $('#wordList').innerHTML = list.length ? list.map(c => {

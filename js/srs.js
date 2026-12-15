@@ -49,7 +49,7 @@ function loadState() {
 }
 function saveState() { localStorage.setItem(STORE_KEY, JSON.stringify(STATE)); }
 
-function allCards() { return BASE_CARDS.concat(STATE.custom.map(c => ({ ...c, s: c.s || 'mine', custom: true }))); }
+function allCards() { return BASE_CARDS.concat(STATE.custom.map(c => ({ ...c, s: c.s || 'mine', custom: true, ...(c.reel && !c.lat ? sceneNames(c) : {}) }))); }
 function reelAsCard(r) { return { id: r.id, reelItem: true, s: 'mine', e: '🎬', lat: reelTitle(r), de: 'Reel', ar: '' }; }
 function cardById(id) {
   const r = STATE.reels.find(x => x.id === id);
